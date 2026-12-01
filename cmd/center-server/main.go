@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
@@ -13,21 +15,119 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/server"
 
 	"entgo.io/ent/dialect"
+	entsql "entgo.io/ent/dialect/sql"
 	_ "github.com/lib/pq"
 )
 
-func main() {
-	log.Println("🚀 Starting IGH Center Server...")
+// 数据库连接重试与连接池参数。
+//
+// maxConnectRetries 是重试次数（不含首次尝试）：8 次重试，共 9 次尝试，
+// 与 SRS NFR-082、EDGE-092 的「最多 8 次」口径一致。
+// 退避间隔为 connectRetryBase * 2^(n-1)，即 1s/2s/4s/…/128s，累计约 4 分 15 秒。
+// 库重启或备机切换通常落在该窗口内；超过仍连不上说明不是瞬时故障，
+// 继续等待只会推迟运维介入，因此到此为止，由 main 以非零码退出。
+const (
+	maxConnectRetries = 8
+	connectRetryBase  = time.Second
 
-	// 连接数据库
-	dsn := getEnv("DATABASE_URL", "postgres://igh:igh_dev_password@localhost:5433/igh?sslmode=disable")
-	client, err := ent.Open(dialect.Postgres, dsn)
-	if err != nil {
-		log.Fatalf("❌ Failed connecting to database: %v", err)
+	// dbConnectTimeout 限制单次 Ping 的时长。
+	// lib/pq 默认不设拨号超时：对端丢包（而非拒绝）时连接会一直挂住，
+	// 重试循环根本无从触发，所以每次尝试都必须自带截止时间。
+	dbConnectTimeout = 5 * time.Second
+
+	// 连接池按 size=s（单机小规模）定：中心端并发主要来自边端上传与看板查询，
+	// 8 个连接足够；idle 取一半，避免备机长期占着用不到的空闲连接。
+	dbMaxOpenConns    = 8
+	dbMaxIdleConns    = 4
+	dbConnMaxLifetime = 30 * time.Minute
+)
+
+// poolConfig 汇总连接池参数，便于测试断言「代码常量 == 实际池参数」。
+type poolConfig struct {
+	MaxOpenConns    int
+	MaxIdleConns    int
+	ConnMaxLifetime time.Duration
+}
+
+// centerPoolConfig 是池参数的唯一来源：openCenterDB 与测试都从这里取值，
+// 防止常量与池设置各写一份、日后改一处漏一处。
+func centerPoolConfig() poolConfig {
+	return poolConfig{
+		MaxOpenConns:    dbMaxOpenConns,
+		MaxIdleConns:    dbMaxIdleConns,
+		ConnMaxLifetime: dbConnMaxLifetime,
 	}
-	defer client.Close()
+}
 
-	log.Println("✅ Database connected")
+// openPool 打开 *sql.DB 并应用池参数。
+//
+// driverName 与池参数分开传入，是为了让单测用内存假驱动验证池参数确实生效：
+// database/sql 的 Stats 只暴露 MaxOpenConnections，idle 与 lifetime
+// 只能靠行为或注入配置来验证。
+func openPool(driverName, dsn string, cfg poolConfig) (*sql.DB, error) {
+	db, err := sql.Open(driverName, dsn)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(cfg.MaxOpenConns)
+	db.SetMaxIdleConns(cfg.MaxIdleConns)
+	db.SetConnMaxLifetime(cfg.ConnMaxLifetime)
+	return db, nil
+}
+
+// connectWithRetry 执行 try，失败后按 base 指数退避：8 次重试，共 9 次尝试。
+// 成功返回 nil；全部失败返回最后一次尝试的错误。sleep 可注入，测试无需真实等待。
+func connectWithRetry(base time.Duration, sleep func(time.Duration), try func() error) error {
+	var lastErr error
+	for attempt := 0; attempt <= maxConnectRetries; attempt++ {
+		if attempt > 0 {
+			sleep(base << (attempt - 1))
+		}
+		if lastErr = try(); lastErr == nil {
+			return nil
+		}
+		if attempt < maxConnectRetries {
+			log.Printf("⚠️  连接数据库失败（第 %d/%d 次尝试），按指数退避重试：%v",
+				attempt+1, maxConnectRetries+1, lastErr)
+		}
+	}
+	return lastErr
+}
+
+// openCenterDB 建立中心端 PostgreSQL 连接：先按池参数打开，再带指数退避
+// 验证连通性，最后包装为 ent 客户端。
+//
+// 不能用 ent.Open 代替：它只做 sql.Open（仅解析 DSN）就返回，既无法设置池参数，
+// 也感知不到「库还没起来」——进程会带着一个从未成功建立的连接继续启动。
+func openCenterDB(dsn string, base time.Duration, sleep func(time.Duration)) (*ent.Client, error) {
+	db, err := openPool("postgres", dsn, centerPoolConfig())
+	if err != nil {
+		return nil, fmt.Errorf("解析 DATABASE_URL 失败: %w", err)
+	}
+
+	err = connectWithRetry(base, sleep, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), dbConnectTimeout)
+		defer cancel()
+		return db.PingContext(ctx)
+	})
+	if err != nil {
+		// 重试已穷尽：先关闭池，避免进程退出前泄漏连接。
+		_ = db.Close()
+		return nil, fmt.Errorf("Failed connecting to database（共 %d 次尝试）: %w",
+			maxConnectRetries+1, err)
+	}
+
+	return ent.NewClient(ent.Driver(entsql.OpenDB(dialect.Postgres, db))), nil
+}
+
+// initDatabase 连接数据库，并在连接成功后按 autoMigrate 决定是否执行迁移。
+// 连接失败直接返回错误、不碰 schema：DDL 只能发生在确认可达的库上，
+// 否则备机切换时的半迁移状态正是要避免的事故。
+func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), autoMigrate bool) (*ent.Client, error) {
+	client, err := openCenterDB(dsn, base, sleep)
+	if err != nil {
+		return nil, err
+	}
 
 	// 自动迁移（仅显式开启时）
 	//
@@ -35,15 +135,34 @@ func main() {
 	// 两个 Center 都可能对同一个库跑 DDL，并发 DDL 会互相锁表，而 Schema.Create
 	// 在部分失败时留下半迁移状态。生产必须由发布流程单独跑迁移，
 	// 因此改为独立开关 AUTO_MIGRATE，且默认关闭。
-	if getEnv("AUTO_MIGRATE", "false") == "true" {
+	if autoMigrate {
 		if getEnv("ENV", "development") != "development" {
-			log.Fatalf("❌ AUTO_MIGRATE 在生产环境被拒绝：请在发布流程中单独执行迁移，" +
+			_ = client.Close()
+			return nil, fmt.Errorf("AUTO_MIGRATE 在生产环境被拒绝：请在发布流程中单独执行迁移，" +
 				"不要让业务进程跑 DDL")
 		}
 		if err := client.Schema.Create(context.Background()); err != nil {
 			log.Printf("⚠️  Schema migration warning: %v", err)
 		}
 	}
+
+	return client, nil
+}
+
+func main() {
+	log.Println("🚀 Starting IGH Center Server...")
+
+	// 连接数据库（含连接池与指数退避重试）。
+	// 连接失败即非零码退出；AUTO_MIGRATE 的 DDL 严格排在建连成功之后。
+	dsn := getEnv("DATABASE_URL", "postgres://igh:igh_dev_password@localhost:5433/igh?sslmode=disable")
+	client, err := initDatabase(dsn, connectRetryBase, time.Sleep,
+		getEnv("AUTO_MIGRATE", "false") == "true")
+	if err != nil {
+		log.Fatalf("❌ %v", err)
+	}
+	defer client.Close()
+
+	log.Println("✅ Database connected")
 
 	// 创建服务器
 	//
