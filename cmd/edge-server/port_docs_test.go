@@ -79,6 +79,26 @@ func TestV6PortDocsAndDeployExamplesAlign(t *testing.T) {
 		mustContain(t, "web/README.md", content, "PORT=8201")
 	})
 
+	t.Run("中心 API 冒烟脚本的口径", func(t *testing.T) {
+		const name = "scripts/test-center-api.sh"
+		content := read(t, name)
+
+		// 冒烟脚本曾被旧口径带偏：写 8080（边端端口）、/v1/auth/login、
+		// 不存在的 /v1/projects，还向只读的 Center POST 造数。
+		// 照着它跑得到的结论与真实服务无关，因此把口径钉进测试。
+		mustContain(t, name, content, "8201")
+		mustContain(t, name, content, "/v1/login")
+
+		mustNotContain(t, name, content, "8080")
+		mustNotContain(t, name, content, "/v1/auth/login")
+		mustNotContain(t, name, content, "/v1/projects")
+
+		// Center 是数据汇聚端，lot/bobbin 的写接口只在 Edge 侧：
+		// 脚本里不得出现这两个 POST。
+		mustNotContain(t, name, content, `POST "$BASE_URL/v1/lots"`)
+		mustNotContain(t, name, content, `POST "$BASE_URL/v1/bobbins"`)
+	})
+
 	t.Run("代码默认端口未被文档调整顺带修改", func(t *testing.T) {
 		center := read(t, "cmd/center-server/main.go")
 		mustContain(t, "cmd/center-server/main.go", center, "port := 8201")
