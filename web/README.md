@@ -12,11 +12,11 @@ npm install
 npm run dev          # http://localhost:5173
 ```
 
-开发服务器把 `/v1` 与 `/health` 代理到 Center。默认目标是 `http://127.0.0.1:8080`，
-可用环境变量覆盖：
+开发服务器把 `/v1` 与 `/health` 代理到 Center。默认目标是 `http://127.0.0.1:8201`
+（与 `vite.config.ts`、`cmd/center-server` 的默认端口一致），可用环境变量覆盖：
 
 ```bash
-VITE_API_PROXY=http://127.0.0.1:8099 npm run dev
+VITE_API_PROXY=http://127.0.0.1:8201 npm run dev
 ```
 
 Center 侧的端口同样可配置（`PORT` 环境变量），两边端口不一致时改这里的代理目标即可，
@@ -31,7 +31,7 @@ docker run -d --name silkroad-dev-pg -p 5433:5432 \
   postgres:16-alpine
 
 # 首次启动时 ENV=development 会自动建表
-PORT=8099 DATABASE_URL='postgres://igh:igh_dev_password@127.0.0.1:5433/igh?sslmode=disable' \
+PORT=8201 DATABASE_URL='postgres://igh:igh_dev_password@127.0.0.1:5433/igh?sslmode=disable' \
   go run ./cmd/center-server
 
 # 种子数据（账号：admin/admin123、operator1、inspector1、viewer1，密码均为 password）

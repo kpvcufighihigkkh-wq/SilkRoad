@@ -15,13 +15,20 @@ services:
       - DATABASE_PATH=/data/edge.db
       - PORT=8081
       - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
-      - CENTER_URL=${CENTER_URL:-http://center:8080}
+      # 默认值必须与 cmd/center-server 的 8201 一致：端口写错时 Edge 的上传会在
+      # 重试中把记录耗成 failed，而 /health 仍返回 ok，现场极难定位。
+      # 现场端口仍待 CONF-13 确认，可按实际部署用 CENTER_URL 覆盖。
+      - CENTER_URL=${CENTER_URL:-http://center:8201}
       # 必填。缺失时进程会 log.Fatal 退出，在 restart: unless-stopped 下变成崩溃循环。
       # 获取方式：在 Center 上以管理员用户 JWT 调用
       #   POST /v1/edges/{EDGE_ID}/token
       - CENTER_TOKEN=${CENTER_TOKEN:?CENTER_TOKEN 未设置：请先从 Center 获取设备凭证}
       # 可选，兜底重试间隔，默认 5m；必须为正数（非正值会回退到默认值）
       - SYNC_INTERVAL=${SYNC_INTERVAL:-5m}
+      # 首次启动初始管理员：仅在本地 users 表为空时生效（详见 .env.example）
+      - EDGE_ADMIN_USERNAME=${EDGE_ADMIN_USERNAME:-}
+      - EDGE_ADMIN_PASSWORD=${EDGE_ADMIN_PASSWORD:-}
+      - EDGE_BOOTSTRAP_DISABLE=${EDGE_BOOTSTRAP_DISABLE:-}
     volumes:
       - edge-data:/data
       - ./logs:/app/logs

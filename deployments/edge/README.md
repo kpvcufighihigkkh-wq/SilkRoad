@@ -14,11 +14,11 @@ cp .env.example .env
 ```bash
 EDGE_ID=line-01
 JWT_SECRET=your-strong-secret-key-here
-CENTER_URL=http://center.example.com:8080
+CENTER_URL=http://center.example.com:8201
 
 # 必填：从 Center 获取设备凭证（缺了容器会立即退出并崩溃循环）
 # 在 Center 上以管理员用户 JWT 调用：
-#   curl -X POST http://center.example.com:8080/v1/edges/line-01/token \
+#   curl -X POST http://center.example.com:8201/v1/edges/line-01/token \
 #        -H "Authorization: Bearer $ADMIN_JWT"
 CENTER_TOKEN=<粘贴上一步返回的 token>
 
@@ -83,16 +83,55 @@ docker build -f deployments/edge/Dockerfile -t igh-edge-server:v0.1.0 .
 ```bash
 EDGE_ID=line-01
 JWT_SECRET=secret-for-line-01
-CENTER_URL=http://192.168.1.100:8080
+CENTER_URL=http://192.168.1.100:8201
 
 # 必填：该生产线的设备凭证，缺了容器会立即退出并崩溃循环
-# 获取：curl -X POST http://192.168.1.100:8080/v1/edges/line-01/token \
+# 获取：curl -X POST http://192.168.1.100:8201/v1/edges/line-01/token \
 #            -H "Authorization: Bearer $ADMIN_JWT"
 CENTER_TOKEN=<line-01 的 token>
 
 # 可选：兜底重试间隔，默认 5m，必须为正数
 SYNC_INTERVAL=5m
+
+# 首次启动初始管理员（users 表为空时生效）。不设密码则生成随机密码，
+# 并只在首次启动日志里显示一次。生产必须在首次登录后重置。
+EDGE_ADMIN_USERNAME=edgeadmin
+# EDGE_ADMIN_PASSWORD=<至少 8 位；也可留空自动生成>
 ```
+
+### 边端账号初始化
+
+边端账号独立于 Center，保存在容器内的 `/data/edge.db`（`users` 表），
+密码哈希与 Center 同算法但不会经网络下发。首次启动时：
+
+- 设置了 `EDGE_ADMIN_USERNAME` / `EDGE_ADMIN_PASSWORD` → 创建一个 admin；
+- 只设用户名或都不设 → 生成 20 位随机密码，**只在日志里出现一次**；
+- 库中已有账号 → 不新增、不覆盖；
+- `EDGE_BOOTSTRAP_DISABLE=1` → 跳过建号；空库时日志会打印「所有写接口 401」的高危告警。
+
+```bash
+docker-compose logs edge-server | grep -A2 "首次启动"
+```
+
+生产必须立即修改初始密码，并改用 `cmd/edge-user` 维护账号：
+
+```bash
+# 在构建机（Go 1.26.4）上交叉编译，再放进容器。
+# 注意：当前 Dockerfile 的 builder 是 golang:1.21，与 go.mod 的 1.26.4 不匹配，
+# 不要在镜像构建阶段编译本工具；待 builder 镜像升级后可作为独立镜像提供。
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o edge-user ./cmd/edge-user
+docker cp edge-user igh-edge-server:/app/edge-user
+
+# 账号操作会写 SQLite，必须先停服（或放在维护窗口）
+docker-compose stop edge-server
+docker exec -it igh-edge-server /app/edge-user create -username op-line1 -role operator
+docker exec -it igh-edge-server /app/edge-user reset-password -username edgeadmin
+docker exec -it igh-edge-server /app/edge-user disable -username op-line1
+docker-compose start edge-server
+```
+
+> 升级后内置的 `edge/edge123` 立即失效。现场工位前端若硬编码了该账号，
+> 必须同步改成新账号，否则所有写接口会被 401 挡住。
 
 **line-01/docker-compose.yml**:
 ```yaml
