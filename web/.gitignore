@@ -15,3 +15,7 @@ dist/
 
 # TypeScript 增量构建信息
 *.tsbuildinfo
+
+# Playwright 运行产物
+test-results/
+playwright-report/

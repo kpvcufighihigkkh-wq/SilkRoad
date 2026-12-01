@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { Spin } from 'antd'
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Button, Result, Spin } from 'antd'
 import { UNAUTHORIZED_EVENT } from '@/api/client'
-import { isLoggedIn } from '@/auth/session'
+import { getUser, isLoggedIn } from '@/auth/session'
 import MainLayout from '@/layouts/MainLayout'
 import LoginPage from '@/pages/LoginPage'
 import LotsPage from '@/pages/LotsPage'
@@ -52,6 +52,39 @@ function LoginRoute() {
   return <LoginPage />
 }
 
+/**
+ * RequireAdmin 是 /system/* 的前端守卫。
+ *
+ * 后端对 /v1/users、/v1/edges 已做 admin-only 校验，这层守卫不替代授权，
+ * 只解决两件事：
+ *   1. 非管理员从地址栏直访时看到明确的 403，而不是页面先挂载、
+ *      再被接口 403 打断成一片报错；
+ *   2. 守卫在页面组件挂载前返回，因此不会发出必然失败的管理列表请求。
+ *
+ * 角色取登录快照。它可以被本地篡改，但后端每请求回查数据库，
+ * 前端绕过这层也拿不到数据，所以不为此额外请求 /v1/users/me。
+ */
+function RequireAdmin({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate()
+
+  if (getUser()?.role !== 'admin') {
+    return (
+      <Result
+        status="403"
+        title="403"
+        subTitle="当前账号无权访问系统管理，请联系管理员。"
+        extra={
+          <Button type="primary" onClick={() => navigate('/lots', { replace: true })}>
+            返回批次管理
+          </Button>
+        }
+      />
+    )
+  }
+
+  return <>{children}</>
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -78,8 +111,22 @@ export default function App() {
           <Route path="cartons/:id" element={<CartonDetailPage />} />
           <Route path="modules" element={<ModulesPage />} />
           <Route path="reports" element={<ReportsPage />} />
-          <Route path="system/users" element={<SystemUsersPage />} />
-          <Route path="system/edges" element={<SystemEdgesPage />} />
+          <Route
+            path="system/users"
+            element={
+              <RequireAdmin>
+                <SystemUsersPage />
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="system/edges"
+            element={
+              <RequireAdmin>
+                <SystemEdgesPage />
+              </RequireAdmin>
+            }
+          />
         </Route>
 
         <Route path="*" element={<Navigate to="/lots" replace />} />

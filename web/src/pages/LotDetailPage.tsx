@@ -21,6 +21,21 @@ import { getLot, type Lot, type LotStatus } from '@/api/lots'
 import { listBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
 import { listGrades, qualifiedLabel, type Grade, type QualifiedFilter } from '@/api/grades'
 import { listDoffings, DOFFING_STATUS_LABEL, type Doffing } from '@/api/doffings'
+import { listBarrels } from '@/api/barrels'
+import { listPallets } from '@/api/pallets'
+import { listCartons } from '@/api/cartons'
+
+/**
+ * 追溯链包装层的实时计数。
+ *
+ * 三个列表接口都支持 lot_id，数量直接取分页 total。
+ * loading / error 单独建模：取数失败必须明确报错，不能退回 0 ——
+ * 0 是「该批次确实没有包装」的有效业务值，两者混淆会误导现场。
+ */
+type PackagingState =
+  | { status: 'loading' }
+  | { status: 'ready'; barrels: number; pallets: number; cartons: number }
+  | { status: 'error'; message: string }
 
 function statusTag(status: LotStatus) {
   switch (status) {
@@ -71,6 +86,10 @@ export default function LotDetailPage() {
   const [doffings, setDoffings] = useState<Doffing[]>([])
   const [doffingTotal, setDoffingTotal] = useState(0)
   const [doffingLoading, setDoffingLoading] = useState(false)
+
+  // 包装层计数。reload 只用来在报错后重试，不参与其他逻辑。
+  const [packaging, setPackaging] = useState<PackagingState>({ status: 'loading' })
+  const [packagingReload, setPackagingReload] = useState(0)
 
   useEffect(() => {
     if (!id) return
@@ -148,6 +167,42 @@ export default function LotDetailPage() {
       })
       .finally(() => setDoffingLoading(false))
   }, [id])
+
+  // 包装层计数：三个接口并行取分页 total，page_size=1 只为拿数字，
+  // 不把整页列表数据拉回来。任一失败整体进入错误态，绝不把失败显示成 0。
+  useEffect(() => {
+    if (!id) return
+
+    let cancelled = false
+    setPackaging({ status: 'loading' })
+
+    Promise.all([
+      listBarrels({ lot_id: id, page: 1, page_size: 1 }),
+      listPallets({ lot_id: id, page: 1, page_size: 1 }),
+      listCartons({ lot_id: id, page: 1, page_size: 1 }),
+    ])
+      .then(([barrels, pallets, cartons]) => {
+        if (cancelled) return
+        setPackaging({
+          status: 'ready',
+          barrels: barrels.total,
+          pallets: pallets.total,
+          cartons: cartons.total,
+        })
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setPackaging({
+          status: 'error',
+          message: err instanceof Error ? err.message : '加载包装计数失败',
+        })
+      })
+
+    // 组件卸载或路由切换时丢弃过期响应，避免旧批次计数覆盖新页面。
+    return () => {
+      cancelled = true
+    }
+  }, [id, packagingReload])
 
   // 编码搜索在客户端做：只过滤当前页，不重新请求。
   // 这依赖 spec §3.2 的前提「单批次丝锭数量有限」，故不引入服务端搜索参数。
@@ -498,9 +553,30 @@ export default function LotDetailPage() {
 
           <div>
             <Tag>包装</Tag>
-            <span style={{ color: '#999' }}>
-              桶 / 托盘 / 纸箱 — Center 暂无这些表的数据，待 Edge 打包环节接入
-            </span>
+            {packaging.status === 'loading' && <Spin size="small" />}
+            {packaging.status === 'error' && (
+              <Space size={8}>
+                <span style={{ color: '#ff4d4f' }}>
+                  包装计数加载失败：{packaging.message}
+                </span>
+                <Button
+                  size="small"
+                  type="link"
+                  onClick={() => setPackagingReload((n) => n + 1)}
+                >
+                  重试
+                </Button>
+              </Space>
+            )}
+            {packaging.status === 'ready' && (
+              <Space size={8} wrap>
+                {/* 计数与空态分成两段：0 是有效业务值，空态文案只是补充说明。 */}
+                <span>{`落纱桶 ${packaging.barrels} / 托盘 ${packaging.pallets} / 纸箱 ${packaging.cartons}`}</span>
+                {packaging.barrels + packaging.pallets + packaging.cartons === 0 && (
+                  <span style={{ color: '#999' }}>该批次暂无包装数据</span>
+                )}
+              </Space>
+            )}
           </div>
         </Space>
       </Card>
