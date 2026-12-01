@@ -739,6 +739,7 @@ func TestRealRouter_ReportRoutesExist(t *testing.T) {
 	for _, want := range []string{
 		"/v1/reports/quality-distribution",
 		"/v1/reports/machine-operator",
+		"/v1/reports/production-overview",
 	} {
 		if !paths[want] {
 			t.Errorf("route %s 未注册", want)
@@ -752,6 +753,7 @@ func TestRealRouter_DeviceTokenBlockedFromReports(t *testing.T) {
 	for _, path := range []string{
 		"/v1/reports/quality-distribution",
 		"/v1/reports/machine-operator",
+		"/v1/reports/production-overview",
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -772,6 +774,7 @@ func TestRealRouter_ViewerPassesReportGuard(t *testing.T) {
 	for _, path := range []string{
 		"/v1/reports/quality-distribution",
 		"/v1/reports/machine-operator",
+		"/v1/reports/production-overview",
 	} {
 		w := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)

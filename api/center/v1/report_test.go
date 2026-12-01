@@ -123,6 +123,7 @@ func setupReportTest(t *testing.T) (*gin.Engine, *ent.Client) {
 	router := gin.New()
 	router.GET("/v1/reports/quality-distribution", h.QualityDistribution)
 	router.GET("/v1/reports/machine-operator", h.MachineOperator)
+	router.GET("/v1/reports/production-overview", h.ProductionOverview)
 
 	return router, client
 }
@@ -242,6 +243,72 @@ func TestReportHandler_MachineOperator_DefaultRangeIsEchoed(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/reports/machine-operator", nil)
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Data struct {
+			Range struct {
+				Start string `json:"start"`
+				End   string `json:"end"`
+			} `json:"range"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	if resp.Data.Range.Start == "" || resp.Data.Range.End == "" {
+		t.Fatalf("range 未回显: %+v", resp.Data.Range)
+	}
+	start, err := time.Parse(time.RFC3339, resp.Data.Range.Start)
+	if err != nil {
+		t.Fatalf("range.start 不是 RFC3339: %v", err)
+	}
+	end, err := time.Parse(time.RFC3339, resp.Data.Range.End)
+	if err != nil {
+		t.Fatalf("range.end 不是 RFC3339: %v", err)
+	}
+	if got := end.Sub(start); got != 7*24*time.Hour {
+		t.Errorf("缺省窗口 = %v, want 168h", got)
+	}
+}
+
+// production-overview 与另两个报表端点共用 parseTimeRange，但它此前没有任何
+// handler 用例：路由虽已注册，参数解析若被改成「静默取缺省」，现有测试不会变红。
+func TestReportHandler_ProductionOverview_InvalidTimeRange(t *testing.T) {
+	router, _ := setupReportTest(t)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet,
+		"/v1/reports/production-overview?start=not-a-time", nil)
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.Code != api.CodeInvalidParams {
+		t.Errorf("code = %d, want %d", resp.Code, api.CodeInvalidParams)
+	}
+}
+
+// 不传区间时 range 必须回显缺省的最近七天。
+// 这条同时证明 handler 把解析结果真的交给了 service —— 空区间不回显。
+func TestReportHandler_ProductionOverview_DefaultRangeIsEchoed(t *testing.T) {
+	router, _ := setupReportTest(t)
+
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/reports/production-overview", nil)
 	router.ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
