@@ -243,6 +243,22 @@ func (s *CenterServer) registerRoutes() {
 		gradeHandler := centerv1.NewGradeHandler(gradeService)
 		authorized.GET("/grades", gradeHandler.ListGrades)
 
+		// 等级字典管理（仅管理员）
+		//
+		// GET /v1/grades 是质检记录（业务数据），这里是 grades 表的字典本身：
+		// 写入的条目会经 base-data 下发到每台边端，因此写入口只对 admin 开放。
+		// 不提供 DELETE：bobbins.grade / doffings.grade 等是字符串引用，
+		// 删除会断开历史数据；停用（is_active=false）即可阻止继续使用。
+		gradeDictionaryService := service.NewGradeDictionaryService(s.client)
+		gradeDictionaryHandler := centerv1.NewGradeDictionaryHandler(gradeDictionaryService)
+
+		gradeDefinitions := authorized.Group("/grade-definitions", requireRole("admin"))
+		{
+			gradeDefinitions.GET("", gradeDictionaryHandler.ListGradeDefinitions)
+			gradeDefinitions.POST("", gradeDictionaryHandler.CreateGradeDefinition)
+			gradeDefinitions.PUT("/:id", gradeDictionaryHandler.UpdateGradeDefinition)
+		}
+
 		// 落纱记录（只读）
 		//
 		// 与 Edge 侧的 /v1/doffing 分开：那边是落纱操作入口（创建/确认/取消），
