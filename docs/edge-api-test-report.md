@@ -1,5 +1,10 @@
 # Edge Server API 测试报告
 
+> **历史报告**：本文记录 2026-09-28 的旧版本测试结果，其中「内置账号
+> `edge/edge123`」已于边端本地用户验证改造后删除。当前登录方式见
+> [edge-server-guide.md](edge-server-guide.md#用户认证)：账号来自本地
+> `users` 表，首次启动由 `EDGE_ADMIN_USERNAME` / `EDGE_ADMIN_PASSWORD` 初始化。
+
 **测试时间**: 2026-09-28  
 **测试版本**: Edge Server v0.1.0  
 **测试环境**: Windows 11, SQLite (modernc.org/sqlite)  
@@ -75,10 +80,12 @@ POST http://localhost:8081/v1/login
 Content-Type: application/json
 
 {
-  "username": "edge",
-  "password": "edge123"
+  "username": "op-site1",
+  "password": "<账号密码>"
 }
 ```
+
+> 示例已按当前实现更新：账号来自本地 `users` 表，`edge/edge123` 不再可用。
 
 **响应**:
 ```json
@@ -88,9 +95,11 @@ Content-Type: application/json
   "data": {
     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
     "user": {
-      "username": "edge",
-      "edge_id": "edge-001",
-      "role": "operator"
+      "id": "0f3a2c9e-...",
+      "username": "op-site1",
+      "full_name": "一号线操作员",
+      "role": "operator",
+      "edge_id": "edge-001"
     }
   }
 }

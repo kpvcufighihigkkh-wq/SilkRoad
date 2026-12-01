@@ -26,9 +26,14 @@ Edge Server 通过环境变量配置：
 | `DATABASE_PATH` | SQLite数据库文件路径 | `./edge.db` | 否 |
 | `PORT` | HTTP服务端口 | `8081` | 否 |
 | `JWT_SECRET` | JWT签名密钥 | `edge-secret-key-change-in-production` | 否 |
-| `CENTER_URL` | 中心端服务地址 | `http://localhost:8080` | 否 |
+| `CENTER_URL` | 中心端服务地址 | `http://localhost:8201` | 否 |
 | `CENTER_TOKEN` | 访问 Center 上传端点的设备凭证 | 无 | **是** |
 | `SYNC_INTERVAL` | 兜底重试间隔 | `5m` | 否 |
+
+> **端口约定**：Center 默认 `8201`（`cmd/center-server`），Edge 默认 `8081`
+> （`cmd/edge-server`）。两者都可被 `PORT` 覆盖，Edge 访问 Center 的地址由
+> `CENTER_URL` 覆盖。本文示例统一按默认值书写；**现场最终端口仍待 CONF-13 确认**，
+> 若与默认值不同，请同时修改 `PORT` 与 `CENTER_URL`，不要只改一端。
 
 ### 关于 `EDGE_ID` 与 `CENTER_TOKEN`（部署时最容易出错的两项）
 
@@ -41,7 +46,7 @@ JWT 调用 `POST /v1/edges`。
 
 ```bash
 # 在 Center 上，用管理员用户 JWT（先 POST /v1/login 换取）
-curl -X POST http://center:8080/v1/edges/line-01/token \
+curl -X POST http://center:8201/v1/edges/line-01/token \
   -H "Authorization: Bearer $ADMIN_JWT"
 ```
 
@@ -100,7 +105,7 @@ Center 的第四重校验依赖「请求确实经过了代理」。如果 Edge �
 ```nginx
 # 代理侧
 location /v1/ {
-    proxy_pass http://center:8080;
+    proxy_pass http://center:8201;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 }
 ```
@@ -113,11 +118,11 @@ export EDGE_ID="line-01"
 export DATABASE_PATH="/data/edge.db"
 export PORT="8081"
 export JWT_SECRET="your-secret-key"
-export CENTER_URL="http://center.example.com:8080"
+export CENTER_URL="http://center.example.com:8201"
 
 # 必填，缺失时进程立即退出（log.Fatal）
 export CENTER_TOKEN="$(curl -s -X POST \
-  http://center.example.com:8080/v1/edges/line-01/token \
+  http://center.example.com:8201/v1/edges/line-01/token \
   -H "Authorization: Bearer $ADMIN_JWT" | jq -r .data.token)"
 
 # 可选，默认 5m
@@ -132,7 +137,7 @@ $env:EDGE_ID="line-01"
 $env:DATABASE_PATH="C:\data\edge.db"
 $env:PORT="8081"
 $env:JWT_SECRET="your-secret-key"
-$env:CENTER_URL="http://center.example.com:8080"
+$env:CENTER_URL="http://center.example.com:8201"
 
 # 必填，缺失时进程立即退出（log.Fatal）
 $env:CENTER_TOKEN="<从 POST /v1/edges/line-01/token 获取>"
@@ -152,7 +157,7 @@ docker run -d \
   -e EDGE_ID="line-01" \
   -e DATABASE_PATH="/data/edge.db" \
   -e JWT_SECRET="your-secret-key" \
-  -e CENTER_URL="http://center.example.com:8080" \
+  -e CENTER_URL="http://center.example.com:8201" \
   -e CENTER_TOKEN="${CENTER_TOKEN:?未设置 CENTER_TOKEN：容器会立即退出}" \
   -e SYNC_INTERVAL="5m" \
   igh-edge-server:latest
@@ -183,16 +188,66 @@ curl http://localhost:8081/health
 
 ## 用户认证
 
-### 登录
+### 账号来源
 
-Edge Server 内置测试账号用于开发和测试：
+边端账号保存在本地 SQLite 的 `users` 表，与 Center 的账号**各自独立**：
+
+- 密码哈希与 Center 使用同一套算法（SHA256 十六进制），但边端不向 Center
+  同步密码哈希 —— 哈希经网络落到每台工位机会成倍扩大凭证暴露面；
+- 边端离线时仍可登录与新增账号，不依赖 Center；
+- 内置的 `edge/edge123` 已删除，升级后立即失效。
+
+### 首次启动初始化
+
+`users` 表为空时，`edge-server` 会创建一个初始管理员：
+
+| 环境变量 | 说明 |
+|---|---|
+| `EDGE_ADMIN_USERNAME` | 用户名，默认 `edgeadmin`（3-50 位，不含空白） |
+| `EDGE_ADMIN_PASSWORD` | 密码，至少 8 位；不设置则生成 20 位随机密码 |
+| `EDGE_BOOTSTRAP_DISABLE` | 设为 `1` 时跳过建号（账号由外部预置） |
+
+生成的随机密码**只在首次启动日志里出现一次**：
+
+```
+⚠️  首次启动已创建边端管理员 "edgeadmin"。
+⚠️  一次性临时密码（仅显示这一次）：<20 位随机密码>
+⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置。
+```
+
+- 二次启动不会新增、不会覆盖任何账号；非空库完全不动。
+- `EDGE_BOOTSTRAP_DISABLE=1` 且空库时，进程仍会启动，但日志打印高危告警：
+  所有工位写接口都会返回 401。
+- 初始密码泄露或日志被采集器吞掉时，用 `cmd/edge-user reset-password` 重置。
+
+### 账号运维：cmd/edge-user
+
+边端没有账号管理界面，增删改账号通过 `cmd/edge-user` 完成。它直接打开
+`DATABASE_PATH` 指向的同一个 SQLite 文件，**请在维护窗口、停止 edge-server 后执行**，
+否则可能遇到 `database is locked`。
+
+```bash
+# 建工位账号（operator 才能写工位业务接口）
+go run ./cmd/edge-user create -username op-site1 -role operator
+# 省略 -password 时自动生成 20 位随机密码并只打印一次
+
+go run ./cmd/edge-user list
+go run ./cmd/edge-user reset-password -username op-site1
+go run ./cmd/edge-user disable -username op-site1   # 旧 token 下一请求即 403
+go run ./cmd/edge-user enable  -username op-site1
+```
+
+角色只允许 `operator`（工位账号）或 `admin`（维护账号）。读接口对 `viewer`
+放行，写接口要求 operator 及以上；角色由服务端从库中读取，不信任 token 快照。
+
+### 登录
 
 ```bash
 curl -X POST http://localhost:8081/v1/login \
   -H "Content-Type: application/json" \
   -d '{
-    "username": "edge",
-    "password": "edge123"
+    "username": "op-site1",
+    "password": "<账号密码>"
   }'
 ```
 
@@ -204,19 +259,32 @@ curl -X POST http://localhost:8081/v1/login \
   "data": {
     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
     "user": {
-      "username": "edge",
-      "edge_id": "line-01",
-      "role": "operator"
+      "id": "0f3a2c9e-...",
+      "username": "op-site1",
+      "full_name": "一号线操作员",
+      "role": "operator",
+      "edge_id": "line-01"
     }
   }
 }
 ```
 
+JWT 的 `user_id` 是本地 `users` 表的 UUID，`roles` 来自库中角色。失败语义：
+
+| 场景 | HTTP | code |
+|---|---|---|
+| 缺少用户名/密码、JSON 非法 | 400 | 10001 |
+| 用户不存在 / 密码错误（响应完全相同） | 401 | 20001 |
+| 账号已停用 | 401 | 20004 |
+| 未带 token | 401 | 20001 |
+| token 非法/过期 | 401 | 20002 |
+| token 有效但被停用、删除或角色不足 | 403 | 20004（删除为 401/20001） |
+
 **生产环境建议**:
-- 修改默认用户名和密码
-- 使用强密码策略
-- 定期轮换JWT密钥
-- 集成企业SSO/LDAP认证
+- 首次登录后立即重置初始密码
+- 为每台工位建独立 operator 账号，不要共用
+- 定期轮换 JWT 密钥
+- 边端无登录限速，务必保持 8081 只在可信内网可达
 
 ### 使用Token
 
@@ -674,7 +742,7 @@ Environment="EDGE_ID=line-01"
 Environment="DATABASE_PATH=/data/edge/edge.db"
 Environment="PORT=8081"
 Environment="JWT_SECRET=your-production-secret"
-Environment="CENTER_URL=http://center.example.com:8080"
+Environment="CENTER_URL=http://center.example.com:8201"
 # 必填：缺失时进程 log.Fatal 退出，与下面的 Restart=always 组合会变成无限重启
 Environment="CENTER_TOKEN=your-device-token"
 # 可选：兜底重试间隔，默认 5m，必须为正数

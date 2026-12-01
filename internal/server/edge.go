@@ -6,27 +6,31 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/api"
 	edgev1 "github.com/yourusername/igh-silkroad/api/edge/v1"
 	"github.com/yourusername/igh-silkroad/api/middleware"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
 )
 
 // EdgeServer 边端HTTP服务器
 type EdgeServer struct {
-	router     *gin.Engine
-	server     *http.Server
-	client     *ent.Client
-	edgeID     string
-	centerURL  string
-	jwtAuth    *middleware.JWTAuth
-	syncClient *edge.SyncClient
-	uploader   *edge.Uploader
+	router      *gin.Engine
+	server      *http.Server
+	client      *ent.Client
+	edgeID      string
+	centerURL   string
+	jwtAuth     *middleware.JWTAuth
+	userService *service.UserService
+	syncClient  *edge.SyncClient
+	uploader    *edge.Uploader
 }
 
 // NewEdgeServer 创建边端服务器
@@ -76,13 +80,14 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 	uploader := edge.NewUploader(client, edgeID, centerURL, centerToken)
 
 	s := &EdgeServer{
-		router:     router,
-		client:     client,
-		edgeID:     edgeID,
-		centerURL:  centerURL,
-		jwtAuth:    jwtAuth,
-		syncClient: syncClient,
-		uploader:   uploader,
+		router:      router,
+		client:      client,
+		edgeID:      edgeID,
+		centerURL:   centerURL,
+		jwtAuth:     jwtAuth,
+		userService: service.NewUserService(client),
+		syncClient:  syncClient,
+		uploader:    uploader,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -114,8 +119,15 @@ func (s *EdgeServer) registerRoutes() {
 	}
 
 	// 认证路由（需要JWT）
+	//
+	// 三层依次收窄：
+	//   jwtMiddleware        —— 证明 token 由本边端签发且未过期；
+	//   requireEdgeActiveUser —— 用库里的权威状态刷新身份（停用/删除/降级立即生效）；
+	//   requireEdgeOperator   —— 写操作要求 operator 及以上，读操作对 viewer 放行。
 	authorized := v1.Group("")
 	authorized.Use(s.jwtMiddleware())
+	authorized.Use(s.requireEdgeActiveUser())
+	authorized.Use(s.requireEdgeOperator())
 	{
 		// 批次：Edge 是批次的产生方，Center 只读。
 		//
@@ -244,7 +256,142 @@ func (s *EdgeServer) jwtMiddleware() gin.HandlerFunc {
 	}
 }
 
-// handleLogin 登录处理（简化版，使用本地验证）
+// currentClaims 从 gin 上下文取出 JWT claims。
+func currentClaims(c *gin.Context) (*middleware.JWTClaims, bool) {
+	raw, exists := c.Get(string(middleware.ClaimsKey))
+	if !exists {
+		return nil, false
+	}
+	claims, ok := raw.(*middleware.JWTClaims)
+	if !ok || claims == nil {
+		return nil, false
+	}
+	return claims, true
+}
+
+// requireEdgeActiveUser 用本地用户表的权威状态刷新调用者身份。
+//
+// 为什么不能只信 token：claims 里的角色是签发那一刻的快照，2 小时有效期内
+// 不会变。停用一个工位账号、或把 operator 降级为 viewer 之后，旧 token 若
+// 仍被放行，「停用」就只是一行数据库记录。边端请求量低，一次主键查询的
+// 代价可以接受，换来的是停用/降级在下一请求立即生效。
+//
+// 失败语义与中心 requireActiveUser 对齐：查不到 → 401（身份无法证实）；
+// 被停用 → 403 + 20004（身份已证实但无权）；数据库错误 → 500 且不放行。
+// 设备凭证（DeviceID 非空）直接拒绝：它由中心签发、本就不该出现在工位业务里。
+func (s *EdgeServer) requireEdgeActiveUser() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		claims, ok := currentClaims(c)
+		if !ok {
+			c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "未登录"))
+			c.Abort()
+			return
+		}
+
+		if claims.DeviceID != "" {
+			log.Printf("event=authz_denied edge_id=%s user_id=%s role=%v method=%s path=%s ip=%s",
+				s.edgeID, claims.UserID, claims.Roles,
+				c.Request.Method, c.Request.URL.Path, c.ClientIP())
+			c.JSON(http.StatusForbidden, api.Error(api.CodeForbidden, "设备凭证无权访问该接口"))
+			c.Abort()
+			return
+		}
+
+		userID, err := uuid.Parse(claims.UserID)
+		if err != nil {
+			// 旧版硬编码 token 的 user_id="edge-user-id" 会命中这里，属预期迁移。
+			c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "token 中的用户标识无效"))
+			c.Abort()
+			return
+		}
+
+		u, err := s.client.User.Query().
+			Where(user.IDEQ(userID)).
+			Only(c.Request.Context())
+		if err != nil {
+			if ent.IsNotFound(err) {
+				c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "账号不存在或已被删除"))
+				c.Abort()
+				return
+			}
+			c.JSON(http.StatusInternalServerError, api.Error(api.CodeServerError, "校验账号状态失败"))
+			c.Abort()
+			return
+		}
+
+		if !u.IsActive {
+			c.JSON(http.StatusForbidden, api.Error(api.CodeForbidden, "用户已停用"))
+			c.Abort()
+			return
+		}
+
+		// 用库里的角色覆盖 token 内的快照，下游守卫与业务逻辑拿到的是最新值。
+		claims.Roles = []string{string(u.Role)}
+
+		c.Next()
+	}
+}
+
+// requireEdgeOperator 要求写操作具备 operator 及以上权限。
+//
+// 挂在 authorized 组级而不是逐条路由：新增写路由时不可能「忘记挂守卫」而
+// 默认落入 viewer 权限。读请求（GET/HEAD/OPTIONS）放行，viewer 账号仍可看
+// 边端只读数据 —— 工位操作台需要的才是 operator，看板不需要。
+//
+// 角色权重复用 service.RoleRank：未知角色权重为 0，低于 operator，天然 fail closed。
+func (s *EdgeServer) requireEdgeOperator() gin.HandlerFunc {
+	minRank := service.RoleRank("operator")
+
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+
+		claims, ok := currentClaims(c)
+		if !ok {
+			c.JSON(http.StatusForbidden, api.Error(api.CodeForbidden, "无权访问该接口"))
+			c.Abort()
+			return
+		}
+
+		for _, role := range claims.Roles {
+			if service.RoleRank(role) >= minRank {
+				c.Next()
+				return
+			}
+		}
+
+		log.Printf("event=authz_denied edge_id=%s user_id=%s role=%v method=%s path=%s ip=%s",
+			s.edgeID, claims.UserID, claims.Roles,
+			c.Request.Method, c.Request.URL.Path, c.ClientIP())
+		c.JSON(http.StatusForbidden, api.Error(api.CodeForbidden, "该操作需要操作员及以上权限"))
+		c.Abort()
+	}
+}
+
+// sanitizeLogField 清洗写进单行日志的未验证输入：
+// 换行会被日志采集器当成一条新记录（日志注入），超长用户名则会撑爆整行。
+func sanitizeLogField(raw string, max int) string {
+	raw = strings.ReplaceAll(raw, "\n", "")
+	raw = strings.ReplaceAll(raw, "\r", "")
+	if len(raw) > max {
+		raw = raw[:max]
+	}
+	return raw
+}
+
+// auditLoginFail 记录登录失败。
+//
+// 失败时的用户名是未验证输入，仍要记录以便定位撞库，但必须清洗并截断。
+// 绝不记录 password / password_hash / token —— 那三者一旦进日志就等于泄露。
+func (s *EdgeServer) auditLoginFail(c *gin.Context, username, reason string) {
+	log.Printf("event=login_fail edge_id=%s username=%q ip=%s reason=%s",
+		s.edgeID, sanitizeLogField(username, 50), c.ClientIP(), reason)
+}
+
+// handleLogin 登录处理（本地用户验证）
 func (s *EdgeServer) handleLogin(c *gin.Context) {
 	var req struct {
 		Username string `json:"username" binding:"required"`
@@ -252,31 +399,54 @@ func (s *EdgeServer) handleLogin(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
+		s.auditLoginFail(c, req.Username, "malformed")
 		c.JSON(http.StatusBadRequest, api.Error(api.CodeParamError, "参数错误"))
 		return
 	}
 
-	// TODO: 实现本地用户验证
-	// 目前使用硬编码的测试账号
-	if req.Username == "edge" && req.Password == "edge123" {
-		token, err := s.jwtAuth.GenerateToken("edge-user-id", req.Username, []string{"operator"})
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, api.Error(api.CodeInternalError, "生成token失败"))
-			return
+	u, err := s.userService.ValidateLogin(c.Request.Context(), req.Username, req.Password)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrUserInactive):
+			s.auditLoginFail(c, req.Username, "inactive")
+			// 与中心 handleLogin 一致：错误体 code 保留服务层的 20004，
+			// HTTP 状态仍为 401 —— 登录接口对「身份未证实」统一走 401。
+			c.JSON(http.StatusUnauthorized, api.Error(api.CodeForbidden, "用户已停用"))
+		case errors.Is(err, service.ErrUserNotFound), errors.Is(err, service.ErrInvalidPassword):
+			// 两种失败必须返回逐字节相同的响应。区分它们（即使只差 code）
+			// 就等于给攻击者一个用户名枚举接口。
+			reason := "bad_password"
+			if errors.Is(err, service.ErrUserNotFound) {
+				reason = "unknown_user"
+			}
+			s.auditLoginFail(c, req.Username, reason)
+			c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "用户名或密码错误"))
+		default:
+			s.auditLoginFail(c, req.Username, "db_error")
+			c.JSON(http.StatusInternalServerError, api.Error(api.CodeServerError, "登录失败"))
 		}
-
-		c.JSON(http.StatusOK, api.Success(gin.H{
-			"token": token,
-			"user": gin.H{
-				"username": req.Username,
-				"edge_id":  s.edgeID,
-				"role":     "operator",
-			},
-		}))
 		return
 	}
 
-	c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "用户名或密码错误"))
+	token, err := s.jwtAuth.GenerateToken(u.ID.String(), u.Username, []string{string(u.Role)})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, api.Error(api.CodeInternalError, "生成token失败"))
+		return
+	}
+
+	log.Printf("event=login_success edge_id=%s user_id=%s username=%q role=%s ip=%s",
+		s.edgeID, u.ID, sanitizeLogField(u.Username, 50), u.Role, c.ClientIP())
+
+	c.JSON(http.StatusOK, api.Success(gin.H{
+		"token": token,
+		"user": gin.H{
+			"id":        u.ID.String(),
+			"username":  u.Username,
+			"full_name": u.FullName,
+			"role":      string(u.Role),
+			"edge_id":   s.edgeID,
+		},
+	}))
 }
 
 // handleSyncUpload 处理数据上传

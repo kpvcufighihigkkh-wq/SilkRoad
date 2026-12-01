@@ -13,6 +13,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
 	"github.com/yourusername/igh-silkroad/internal/server"
+	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
 
 	"entgo.io/ent/dialect"
@@ -65,9 +66,23 @@ func main() {
 		port = "8081" // 默认端口
 	}
 
+	// 与 Center 对齐：非开发环境不得使用默认密钥。边端 token 是工位写接口
+	// 的唯一凭证，默认密钥是公开的——沿用等于允许任何人伪造任意本地用户的
+	// token 绕过登录（requireEdgeActiveUser 只校验用户存在且启用）。默认值
+	// 不是「方便本地启动」，而是「生产上必然出错」，故直接拒启
+	// （空 ENV 视同 development，与 Center 的 getEnv 语义一致）。
+	const defaultJWTSecret = "edge-secret-key-change-in-production"
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		jwtSecret = "edge-secret-key-change-in-production"
+		jwtSecret = defaultJWTSecret
+	}
+	env := os.Getenv("ENV")
+	if env == "" {
+		env = "development"
+	}
+	if env != "development" && jwtSecret == defaultJWTSecret {
+		log.Fatalf("❌ 生产环境必须设置 JWT_SECRET（当前为默认值）。" +
+			"边端 token 是工位写接口的唯一凭证，默认密钥可被用来伪造任意用户身份")
 	}
 
 	centerURL := os.Getenv("CENTER_URL")
@@ -117,6 +132,37 @@ func main() {
 	ctx := context.Background()
 	if err := client.Schema.Create(ctx); err != nil {
 		log.Printf("⚠️  Schema migration warning: %v", err)
+	}
+
+	// 首次启动初始化本地管理员。
+	//
+	// 边端不向 Center 同步账号：账号在本机独立存在，离线时也必须能登录。
+	// 初始化只在 users 表为空时生效，二次启动不新增、不覆盖。
+	// 密码来源仅两处：EDGE_ADMIN_PASSWORD，或 service 用 crypto/rand 生成；
+	// 仓库里没有任何写死的边端默认密码。
+	bootstrap, err := service.EnsureBootstrapAdmin(ctx, client, service.BootstrapAdminConfig{
+		Username: os.Getenv("EDGE_ADMIN_USERNAME"),
+		Password: os.Getenv("EDGE_ADMIN_PASSWORD"),
+		Disabled: os.Getenv("EDGE_BOOTSTRAP_DISABLE") == "1",
+	})
+	if err != nil {
+		// 配置错误或建号失败都应启动即退出：静默继续会让现场面对一个
+		// 「服务在跑但没人能登录」的边端，比启动失败更难排查。
+		log.Fatalf("❌ 初始管理员初始化失败: %v", err)
+	}
+	switch {
+	case bootstrap.Skipped && bootstrap.UserCount == 0:
+		log.Println("🚨 高危：EDGE_BOOTSTRAP_DISABLE=1 且本地没有任何账号。" +
+			"所有工位写接口将返回 401；请用 cmd/edge-user 预置账号后再投入生产。")
+	case bootstrap.Created && bootstrap.GeneratedPassword != "":
+		log.Printf("⚠️  首次启动已创建边端管理员 %q。", bootstrap.Username)
+		log.Printf("⚠️  一次性临时密码（仅显示这一次）：%s", bootstrap.GeneratedPassword)
+		log.Println("⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置，" +
+			"不要沿用随机生成的初始值。")
+	case bootstrap.Created:
+		log.Printf("⚠️  首次启动已按 EDGE_ADMIN_USERNAME/EDGE_ADMIN_PASSWORD 创建边端管理员 %q。", bootstrap.Username)
+		log.Println("⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置。" +
+			"EDGE_ADMIN_PASSWORD 只用于首次建号，改密码后请从环境配置中移除。")
 	}
 
 	// 创建Edge服务器

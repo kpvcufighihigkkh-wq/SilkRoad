@@ -28,9 +28,28 @@ fi
 
 # 2. 登录获取Token
 echo -e "\n${YELLOW}[TEST 2]${NC} 用户登录"
+
+# 边端已移除内置测试账号：账号必须在本地 users 表里预先存在。
+# 用首次启动日志里的临时管理员，或先执行 cmd/edge-user create 建一个 operator。
+if [ -z "${EDGE_TEST_USER:-}" ] || [ -z "${EDGE_TEST_PASSWORD:-}" ]; then
+    echo -e "${RED}✗ 缺少 EDGE_TEST_USER / EDGE_TEST_PASSWORD${NC}"
+    echo "边端不再提供内置测试账号。请先建号，再带上环境变量运行："
+    echo "  edge-user create -username op-site1 -role operator"
+    echo "  EDGE_TEST_USER=op-site1 EDGE_TEST_PASSWORD='<密码>' $0"
+    exit 1
+fi
+
+# 口令里的双引号会破坏 JSON，字符集本身（字母数字）不含引号；这里仅做最低限度提示。
+case "$EDGE_TEST_PASSWORD" in
+    *'"'*|*'\\'*)
+        echo -e "${RED}✗ EDGE_TEST_PASSWORD 含引号或反斜杠，请改用字母数字口令${NC}"
+        exit 1
+        ;;
+esac
+
 LOGIN_RESPONSE=$(curl -s -X POST "$BASE_URL/v1/login" \
   -H "Content-Type: application/json" \
-  -d '{"username":"edge","password":"edge123"}')
+  -d "{\"username\":\"$EDGE_TEST_USER\",\"password\":\"$EDGE_TEST_PASSWORD\"}")
 
 if echo "$LOGIN_RESPONSE" | grep -q "\"code\":0"; then
     echo -e "${GREEN}✓ 通过${NC}"
