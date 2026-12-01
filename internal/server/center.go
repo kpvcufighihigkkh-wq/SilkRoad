@@ -178,6 +178,10 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServ
 	// 注册路由
 	s.registerRoutes()
 
+	// 托管管理后台前端：一个端口同时提供 API 与页面，现场不需要另装 Node。
+	// 产物缺失时只告警，纯 API 部署不受影响。
+	serveUI(router, uiDirFromEnv())
+
 	return s
 }
 
