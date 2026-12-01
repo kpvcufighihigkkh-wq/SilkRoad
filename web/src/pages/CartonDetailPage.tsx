@@ -10,7 +10,7 @@ import {
   getCarton,
   type Carton,
 } from '@/api/cartons'
-import { listBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
+import { listAllBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
 import { PageLoading } from '@/App'
 
 function fmt(value: string | null): string {
@@ -44,8 +44,8 @@ const bobbinColumns: ColumnsType<Bobbin> = [
 /**
  * 纸箱详情（只读）。
  *
- * 箱内丝锭同托盘/桶：GET /v1/bobbins 不支持 carton_id 过滤，
- * 按批次取回后客户端过滤；纸箱的 lot_id 可空，为空时直接给空态。
+ * 箱内丝锭按 carton_id 服务端过滤并分页取全量。
+ * 不依赖纸箱的 lot_id —— 箱子可能尚未绑定批次，但丝锭已经装箱。
  */
 export default function CartonDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -78,14 +78,13 @@ export default function CartonDetailPage() {
 
   useEffect(() => {
     if (!carton || !id) return
-    if (!carton.lot_id) return // 未绑定批次，没有可查的范围
 
     let cancelled = false
     setBobbinsLoading(true)
 
-    listBobbins({ lot_id: carton.lot_id, page: 1, page_size: 200 })
+    listAllBobbins({ carton_id: id })
       .then(({ list }) => {
-        if (!cancelled) setBobbins(list.filter((b) => b.carton_id === id))
+        if (!cancelled) setBobbins(list)
       })
       .catch((err) => {
         if (!cancelled) message.error(err instanceof Error ? err.message : '加载丝锭失败')

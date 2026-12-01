@@ -11,7 +11,7 @@ import {
   palletTypeLabel,
   type Pallet,
 } from '@/api/pallets'
-import { listBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
+import { listAllBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
 import {
   cartonStatusColor,
   cartonStatusLabel,
@@ -106,8 +106,8 @@ const cartonColumns: ColumnsType<Carton> = [
  * 只读，与批次详情同理：托盘由 Edge 包装线产生，Center 不提供写接口。
  *
  * 两种托盘类型装的东西不同：
- *   - bobbin 托盘（POY/FDY）装丝锭。GET /v1/bobbins 不支持 pallet_id 过滤，
- *     按批次取回后客户端按 pallet_id 过滤（单批次数量有限）。
+ *   - bobbin 托盘（POY/FDY）装丝锭。GET /v1/bobbins 支持 pallet_id，
+ *     按容器服务端过滤并分页取全量，不再按批次拉回后前端筛。
  *   - carton 托盘（DTY）装纸箱。GET /v1/cartons 支持 pallet_id，直接筛。
  */
 export default function PalletDetailPage() {
@@ -141,7 +141,7 @@ export default function PalletDetailPage() {
     }
   }, [id])
 
-  // 托盘拿到后才能按批次取丝锭：lot_id 来自托盘自身。
+  // 按 pallet_id 由服务端过滤：不再依赖托盘所属批次，也不再受 200 条上限影响。
   useEffect(() => {
     if (!pallet || !id) return
     if (pallet.pallet_type === 'carton') return // DTY 托盘装纸箱，不查丝锭
@@ -149,9 +149,9 @@ export default function PalletDetailPage() {
     let cancelled = false
     setBobbinsLoading(true)
 
-    listBobbins({ lot_id: pallet.lot_id, page: 1, page_size: 200 })
+    listAllBobbins({ pallet_id: id })
       .then(({ list }) => {
-        if (!cancelled) setBobbins(list.filter((b) => b.pallet_id === id))
+        if (!cancelled) setBobbins(list)
       })
       .catch((err) => {
         if (!cancelled) message.error(err instanceof Error ? err.message : '加载丝锭失败')

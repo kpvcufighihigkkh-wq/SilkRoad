@@ -68,3 +68,30 @@ export async function listBobbins(
   const { data } = await http.get<PaginatedResponse<Bobbin>>('/v1/bobbins', { params })
   return toPageResult(data)
 }
+
+/**
+ * 单页上限。后端 api/pagination.go 把 page_size 硬钳在 200，传更大的值
+ * 会被静默截断成 200 —— 想拿全量只能翻页，不能靠调大 page_size。
+ */
+export const BOBBIN_PAGE_SIZE = 200
+
+/**
+ * 按过滤条件取回全部丝锭（循环到 total 为止）。
+ *
+ * 详情页（托盘 / 落纱桶 / 纸箱）必须用这个：只取第一页在容器超过 200 条时
+ * 会静默缺数据，页面却仍显示「实际 N 枚」，用户无从察觉少了东西。
+ */
+export async function listAllBobbins(
+  query: BobbinListQuery,
+): Promise<{ list: Bobbin[]; total: number }> {
+  const all: Bobbin[] = []
+  let total = 0
+  for (let page = 1; ; page += 1) {
+    const result = await listBobbins({ ...query, page, page_size: BOBBIN_PAGE_SIZE })
+    total = result.total
+    all.push(...result.list)
+    // 空页兜底：翻页期间 total 变化（并发写入）时也不会死循环。
+    if (result.list.length === 0 || all.length >= total) break
+  }
+  return { list: all, total }
+}

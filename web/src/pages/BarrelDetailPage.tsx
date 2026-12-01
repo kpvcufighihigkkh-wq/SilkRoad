@@ -4,7 +4,7 @@ import { Card, Descriptions, Space, Table, Tag, message } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import dayjs from 'dayjs'
 import { barrelStatusColor, barrelStatusLabel, getBarrel, type Barrel } from '@/api/barrels'
-import { listBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
+import { listAllBobbins, BOBBIN_STATUS_LABEL, type Bobbin, type BobbinStatus } from '@/api/bobbins'
 import { PageLoading } from '@/App'
 
 function fmt(value: string | null): string {
@@ -46,8 +46,8 @@ const bobbinColumns: ColumnsType<Bobbin> = [
 /**
  * 桶详情（只读）。
  *
- * 盘内丝锭的取法同托盘详情：GET /v1/bobbins 不支持 barrel_id 过滤，
- * 按批次取回后在客户端按 barrel_id 过滤。单批次丝锭数量有限。
+ * 桶内丝锭按 barrel_id 服务端过滤并分页取全量。
+ * 旧实现按批次拉 200 条再前端筛，批次超过 200 条时会静默缺数据。
  */
 export default function BarrelDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -84,9 +84,9 @@ export default function BarrelDetailPage() {
     let cancelled = false
     setBobbinsLoading(true)
 
-    listBobbins({ lot_id: barrel.lot_id, page: 1, page_size: 200 })
+    listAllBobbins({ barrel_id: id })
       .then(({ list }) => {
-        if (!cancelled) setBobbins(list.filter((b) => b.barrel_id === id))
+        if (!cancelled) setBobbins(list)
       })
       .catch((err) => {
         if (!cancelled) message.error(err instanceof Error ? err.message : '加载丝锭失败')
