@@ -1164,9 +1164,12 @@ func pendingMarkFrom(entries []models.UploadEntry, resp *models.UploadResponse) 
 
 // parseRejectedIDs 从 Center 的错误串中解析被拒记录的 ID。
 //
-// 错误串形如 "<table>/<uuid>: <message>"（handler.go:90）。
+// 错误串形如 "<operation> <table>/<uuid>: <message>"，其中 operation 可为
+// create/update/delete（handler.go 会带上操作名便于运维定位）。operation
+// 前缀是可选的：老版本 Center 只有 "<table>/<uuid>: <message>"，两种都要认，
+// 否则解析失败会退化成整批重试，把已成功应用的记录也累加重试次数。
 // 只切第一个冒号 —— 错误消息本身可能含冒号（如 "invalid entry id: ..."），
-// 一并匹配会解析失败并退化为整批重试。
+// 一并匹配会解析失败。
 // 表名需为小写字母，避免把 "invalid entry id" 这类无表名的消息误解析成 ID。
 func parseRejectedIDs(errors []string) (map[uuid.UUID]struct{}, bool) {
 	out := make(map[uuid.UUID]struct{}, len(errors))
@@ -1177,7 +1180,15 @@ func parseRejectedIDs(errors []string) (map[uuid.UUID]struct{}, bool) {
 			return nil, false
 		}
 
-		table, idStr, found := strings.Cut(strings.TrimSpace(token), "/")
+		// 取最后一个空白分隔字段，扔掉可能存在的 operation 前缀。
+		// 表名不含空格，因此 "<table>/<uuid>" 一定落在末位。
+		fields := strings.Fields(token)
+		if len(fields) == 0 {
+			return nil, false
+		}
+		token = fields[len(fields)-1]
+
+		table, idStr, found := strings.Cut(token, "/")
 		if !found || !isLowerASCII(table) {
 			return nil, false
 		}

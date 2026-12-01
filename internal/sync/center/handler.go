@@ -35,9 +35,66 @@ var entityDependencyOrder = map[string]int{
 	"bobbins":  6,
 }
 
+// entityBusinessKey 记录各表的业务唯一键（与 ent schema 的 Unique 字段一致）。
+//
+// update/delete 用它做二次定位与一致性校验：两端主键由各自的 uuid.New
+// 生成，同一业务记录在 Center 的 UUID 不同，只有业务编号是跨端稳定的身份。
+// doffings 与 bobbin_grades 没有业务编号，只能按 ID 定位。
+var entityBusinessKey = map[string]string{
+	"lots":    "lot_number",
+	"pallets": "pallet_code",
+	"barrels": "barrel_number",
+	"cartons": "carton_number",
+	"modules": "module_number",
+	"bobbins": "bobbin_number",
+}
+
+// entryRecordID 解析条目的记录身份。
+//
+// 两种投递形态都要兼容：HTTP 层把顶层 id 解析进 entry.ID（见
+// internal/server/center.go），而历史载荷/测试把它放在 Data["id"] 里。
+// 顶层优先；两者都非空且不相等时拒绝 —— 无论选哪个，都可能改/删到
+// 另一行，这比直接报错的代价大得多。两者都缺失同样拒绝：没有身份的
+// update/delete 无法定位任何记录。
+func entryRecordID(entry *models.UploadEntry) (uuid.UUID, error) {
+	var payloadID uuid.UUID
+	if raw := getString(entry.Data, "id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("invalid entry id %q: %w", raw, err)
+		}
+		payloadID = parsed
+	}
+
+	switch {
+	case entry.ID != uuid.Nil && payloadID != uuid.Nil:
+		if entry.ID != payloadID {
+			return uuid.Nil, fmt.Errorf("entry id 不一致: 顶层 %s, 载荷 %s", entry.ID, payloadID)
+		}
+		return entry.ID, nil
+	case entry.ID != uuid.Nil:
+		return entry.ID, nil
+	case payloadID != uuid.Nil:
+		return payloadID, nil
+	default:
+		return uuid.Nil, fmt.Errorf("missing entry id")
+	}
+}
+
 // SortEntriesByDependency 按外键依赖顺序稳定排序上传条目。
 //
-// 未知表排在已知表之后，并保持其原有相对顺序（sort.SliceStable）。
+// 先按操作分阶段：create/update 在前、delete 在后 —— 父行要先建好，子行
+// 才挂得上；反过来删的时候子行要先走，否则父行被外键 NoAction 挡住。
+// 同阶段内非 delete 按依赖升序，delete 按依赖降序
+// （bobbin_grades → bobbins → modules → cartons → pallets → barrels →
+// doffings → lots）。
+//
+// 比较键取 (阶段, 依赖序) 这一对全序值，而不是「两边都是 delete 时反转
+// rank」：后者会让 a<b 的结论随比较对象变化，不满足传递性，
+// sort.SliceStable 的结果将不确定。
+//
+// 未知表非 delete 时排最后，delete 时排最前：它们没有已知的外键关系，
+// 不替它们猜顺序，交给数据库报错。未知表之间保持原有相对顺序。
 func SortEntriesByDependency(entries []models.UploadEntry) []models.UploadEntry {
 	if len(entries) < 2 {
 		return entries
@@ -46,15 +103,25 @@ func SortEntriesByDependency(entries []models.UploadEntry) []models.UploadEntry 
 	sorted := make([]models.UploadEntry, len(entries))
 	copy(sorted, entries)
 
-	rank := func(table string) int {
-		if r, ok := entityDependencyOrder[table]; ok {
-			return r
+	// key 返回比较键：phase 0 = create/update，1 = delete。
+	key := func(e models.UploadEntry) (phase, rank int) {
+		r := len(entityDependencyOrder) // 未知表
+		if known, ok := entityDependencyOrder[e.Table]; ok {
+			r = known
 		}
-		return len(entityDependencyOrder) // 未知表最后
+		if e.Operation == "delete" {
+			return 1, len(entityDependencyOrder) - r
+		}
+		return 0, r
 	}
 
 	sort.SliceStable(sorted, func(i, j int) bool {
-		return rank(sorted[i].Table) < rank(sorted[j].Table)
+		phaseI, rankI := key(sorted[i])
+		phaseJ, rankJ := key(sorted[j])
+		if phaseI != phaseJ {
+			return phaseI < phaseJ
+		}
+		return rankI < rankJ
 	})
 
 	return sorted
@@ -72,7 +139,16 @@ func NewUploadHandler(client *ent.Client) *UploadHandler {
 	}
 }
 
-// HandleUpload 处理上传请求
+// HandleUpload 处理上传请求。
+//
+// applied/rejected 的口径（写死如下，调用方据此决定是否重试）：
+//   - applied = 终态已达成：create/update 命中并成功写入；delete 成功删除，
+//     或目标本来就不存在（后置条件本已成立，见 handleDelete）。
+//   - rejected = 返回错误：update 目标不存在、业务编号缺失/不一致、
+//     记录只读、外键阻止删除、非法/缺失 ID、未知表/未知操作。
+//
+// 每条 rejected 对应 errors 里一条含 operation/table/id 的记录，便于运维
+// 区分是 update 还是 delete 失败。
 func (h *UploadHandler) HandleUpload(ctx context.Context, req *models.UploadRequest) (*models.UploadResponse, error) {
 	log.Printf("📥 Receiving upload from edge_id=%s, entries=%d", req.EdgeID, len(req.Entries))
 
@@ -104,8 +180,8 @@ func (h *UploadHandler) HandleUpload(ctx context.Context, req *models.UploadRequ
 	for _, entry := range entries {
 		if err := h.applyEntry(ctx, &entry, authoritativeEdgeID); err != nil {
 			rejected++
-			errors = append(errors, fmt.Sprintf("%s/%s: %v", entry.Table, entry.ID, err))
-			log.Printf("❌ Failed to apply %s/%s: %v", entry.Table, entry.ID, err)
+			errors = append(errors, fmt.Sprintf("%s %s/%s: %v", entry.Operation, entry.Table, entry.ID, err))
+			log.Printf("❌ Failed to apply %s %s/%s: %v", entry.Operation, entry.Table, entry.ID, err)
 		} else {
 			applied++
 		}
@@ -126,7 +202,7 @@ func (h *UploadHandler) applyEntry(ctx context.Context, entry *models.UploadEntr
 	case "create":
 		return h.handleCreate(ctx, entry, edgeID)
 	case "update":
-		return h.handleUpdate(ctx, entry)
+		return h.handleUpdate(ctx, entry, edgeID)
 	case "delete":
 		return h.handleDelete(ctx, entry)
 	default:
@@ -896,6 +972,7 @@ func (h *UploadHandler) upsertBobbin(ctx context.Context, entry *models.UploadEn
 			SetNillablePalletID(palletID).
 			SetNillableCartonID(cartonID).
 			SetNillableBarrelID(barrelID).
+			SetNillableBarrelPosition(getIntPtr(data, "barrel_position")).
 			SetNillableTareWeight(getFloatPtr(data, "tare_weight")).
 			SetNillableGrade(getStringPtr(data, "grade")).
 			SetStatus(bobbin.Status(getString(data, "status"))).
@@ -973,6 +1050,7 @@ func (h *UploadHandler) updateBobbinRow(ctx context.Context, row *ent.Bobbin, da
 		SetNillablePalletID(palletID).
 		SetNillableCartonID(cartonID).
 		SetNillableBarrelID(barrelID).
+		SetNillableBarrelPosition(getIntPtr(data, "barrel_position")).
 		SetSpinningPosition(getInt(data, "spinning_position")).
 		SetGrossWeight(getFloat(data, "gross_weight")).
 		SetNetWeight(getFloat(data, "net_weight")).
@@ -1008,26 +1086,9 @@ func (h *UploadHandler) upsertDoffing(ctx context.Context, entry *models.UploadE
 	if err != nil {
 		return fmt.Errorf("invalid entry id %q: %w", getString(data, "id"), err)
 	}
-	lotID, err := h.resolveParentLotID(ctx, data)
+	lotID, lineID, operatorID, err := h.doffingRefs(ctx, data)
 	if err != nil {
 		return err
-	}
-	lineID, err := uuid.Parse(getString(data, "spinning_line_id"))
-	if err != nil {
-		return fmt.Errorf("invalid spinning_line_id %q: %w", getString(data, "spinning_line_id"), err)
-	}
-
-	// operator_id 是 UUID 列且可选：载荷带该键时必须是合法 UUID，
-	// 解析失败按无效参数拒绝该条（不静默丢弃操作员归属）。
-	// doffings 无 operator 外键（Doffing.Edges() 只声明 lot），故直接落库，
-	// 不需像 lot_id 那样按业务编号解引用父行。
-	var operatorID *uuid.UUID
-	if raw := getString(data, "operator_id"); raw != "" {
-		parsed, err := uuid.Parse(raw)
-		if err != nil {
-			return fmt.Errorf("invalid operator_id %q: %w", raw, err)
-		}
-		operatorID = &parsed
 	}
 
 	existing, err := h.client.Doffing.Query().Where(doffing.IDEQ(id)).Only(ctx)
@@ -1057,7 +1118,43 @@ func (h *UploadHandler) upsertDoffing(ctx context.Context, entry *models.UploadE
 		return nil
 	}
 
-	if err := existing.Update().
+	return h.updateDoffingRow(ctx, existing, data, lotID, lineID, operatorID)
+}
+
+// doffingRefs 解析落纱的父批次、产线、操作员引用。
+//
+// lot 与 spinning_line 是必填列：缺失/非法即拒绝该条。operator_id 可选，
+// 载荷带该键时必须是合法 UUID —— 解析失败按无效参数拒绝，不静默丢弃
+// 操作员归属。doffings 没有 operator 外键（Doffing.Edges() 只声明 lot），
+// 故直接落库，不需像 lot_id 那样按业务编号解引用父行。
+//
+// 抽成独立函数是为了让 create 与 update 两条路径共用同一套解析口径：
+// 两处各写一份，校验规则迟早漂移。
+func (h *UploadHandler) doffingRefs(ctx context.Context, data map[string]interface{}) (uuid.UUID, uuid.UUID, *uuid.UUID, error) {
+	lotID, err := h.resolveParentLotID(ctx, data)
+	if err != nil {
+		return uuid.Nil, uuid.Nil, nil, err
+	}
+	lineID, err := uuid.Parse(getString(data, "spinning_line_id"))
+	if err != nil {
+		return uuid.Nil, uuid.Nil, nil,
+			fmt.Errorf("invalid spinning_line_id %q: %w", getString(data, "spinning_line_id"), err)
+	}
+	var operatorID *uuid.UUID
+	if raw := getString(data, "operator_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			return uuid.Nil, uuid.Nil, nil, fmt.Errorf("invalid operator_id %q: %w", raw, err)
+		}
+		operatorID = &parsed
+	}
+	return lotID, lineID, operatorID, nil
+}
+
+// updateDoffingRow 以 Edge 数据更新既有落纱行。create 重传与 update 共用，
+// 保证两条路径写入的字段集合完全一致（即 update 的白名单就是这里）。
+func (h *UploadHandler) updateDoffingRow(ctx context.Context, row *ent.Doffing, data map[string]interface{}, lotID, lineID uuid.UUID, operatorID *uuid.UUID) error {
+	if err := row.Update().
 		SetLotID(lotID).
 		SetSpinningLineID(lineID).
 		SetSpinningPosition(getInt(data, "spinning_position")).
@@ -1072,7 +1169,7 @@ func (h *UploadHandler) upsertDoffing(ctx context.Context, entry *models.UploadE
 		Exec(ctx); err != nil {
 		return fmt.Errorf("update doffing: %w", err)
 	}
-	log.Printf("🔁 Updated doffing: %s", id)
+	log.Printf("🔁 Updated doffing: %s", row.ID)
 	return nil
 }
 
@@ -1176,20 +1273,499 @@ func getTimeOrNow(m map[string]interface{}, key string) time.Time {
 	return time.Now()
 }
 
-// handleUpdate 处理更新操作。
+// handleUpdate 处理更新操作（整行以 Edge 为准的覆盖式更新）。
 //
-// 未实现，且必须显式报错而非静默返回 nil：HandleUpload 把 nil 计为 applied，
-// 返回 nil 会让一条 update 记录在"没写任何东西"的情况下被回报为已应用 ——
-// 正是本同步机制要消灭的那类失败。这里返回错误，让它落进 rejected 并带上
-// 可读原因。Edge 侧所有采集器当前都硬编码 Operation: "create"，所以本条
-// 路径在正常运行中不可达；这是为"将来有人发出 update"准备的显式拒绝。
-func (h *UploadHandler) handleUpdate(ctx context.Context, entry *models.UploadEntry) error {
-	return fmt.Errorf("unsupported operation: %s", entry.Operation)
+// 实体识别：table + 条目 ID（entryRecordID：顶层 entry.ID 优先，缺失时回退
+// Data["id"]，二者都给且不一致则拒绝）+ 业务编号二次定位。两端主键由各自
+// uuid.New 生成，同一业务记录 ID 不同，故与 create 一样先按 ID、再按业务
+// 编号认领 Center 既有行；认领后保留 Center 行的 ID，既有外键引用不中断。
+//
+// 更新字段白名单 = 既有 updateXxxRow 的 setter 集合（与 create 的重传分支
+// 同一组），不另立字段清单：两处各写一份迟早漂移，白名单也会失效。据此
+// 边端**无法**改写：id、业务编号、created_at（Immutable）、edge_id（来源
+// 设备是历史事实，仅当原本为空时补写）、sync_status/synced_at/
+// sync_retry_count（同步元数据由 Center 维护）；载荷里的 lot_id/pallet_id/
+// barrel_id/carton_id 一律不采信，父行只按业务编号重新解引用。
+//
+// 业务编号必填：它既用于定位，也用于校验命中的行就是载荷声明的那一条。
+//
+// 注意这是整行覆盖：载荷缺键的可空字段会按 create 口径落零值/NULL，因此
+// Edge 侧必须发送完整记录。申请部分更新需要另做基于键存在性的合并层，
+// 本次不做（YAGNI）。
+//
+// 目标不存在时拒绝而不补建：update 的载荷可能只是部分字段，补建会写出
+// 半截行；而 create 本身是幂等 upsert，重发 create 才是恢复通道。静默
+// 补建还会掩盖丢失的 create —— 那正是同步机制要暴露的故障。
+func (h *UploadHandler) handleUpdate(ctx context.Context, entry *models.UploadEntry, edgeID uuid.UUID) error {
+	data := entry.Data
+
+	switch entry.Table {
+	case "lots":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, number, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.resolveLot(ctx, id, number)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.LotNumber != number {
+			return businessKeyMismatch(field, number, row.ID, row.LotNumber)
+		}
+		return h.updateLotRow(ctx, row, data, edgeID)
+
+	case "pallets":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, code, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.resolvePallet(ctx, id, code)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.PalletCode != code {
+			return businessKeyMismatch(field, code, row.ID, row.PalletCode)
+		}
+		return h.updatePalletRow(ctx, row, data)
+
+	case "barrels":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, number, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.resolveBarrel(ctx, id, number)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.BarrelNumber != number {
+			return businessKeyMismatch(field, number, row.ID, row.BarrelNumber)
+		}
+		return h.updateBarrelRow(ctx, row, data)
+
+	case "cartons":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, number, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.resolveCarton(ctx, id, number)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.CartonNumber != number {
+			return businessKeyMismatch(field, number, row.ID, row.CartonNumber)
+		}
+		return h.updateCartonRow(ctx, row, data)
+
+	case "modules":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, number, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		// 挂位先按编号解引用，再复用 create 的更新段落库。
+		barrel1, err := h.resolveBarrelByNumber(ctx, getString(data, "barrel1_number"))
+		if err != nil {
+			return err
+		}
+		barrel2, err := h.resolveBarrelByNumber(ctx, getString(data, "barrel2_number"))
+		if err != nil {
+			return err
+		}
+		row, err := h.resolveModule(ctx, id, number)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.ModuleNumber != number {
+			return businessKeyMismatch(field, number, row.ID, row.ModuleNumber)
+		}
+		return h.updateModuleRow(ctx, row, data, barrel1, barrel2)
+
+	case "bobbins":
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		field, number, err := businessKeyFromEntry(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.resolveBobbin(ctx, id, number)
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return updateTargetMissing(id)
+		}
+		if row.BobbinNumber != number {
+			return businessKeyMismatch(field, number, row.ID, row.BobbinNumber)
+		}
+		return h.updateBobbinRow(ctx, row, data)
+
+	case "doffings":
+		// doffings 没有业务编号：只能按 ID 定位，也不存在编号一致性校验。
+		id, err := entryRecordID(entry)
+		if err != nil {
+			return err
+		}
+		row, err := h.client.Doffing.Query().Where(doffing.IDEQ(id)).Only(ctx)
+		if err != nil {
+			if ent.IsNotFound(err) {
+				return updateTargetMissing(id)
+			}
+			return err
+		}
+		lotID, lineID, operatorID, err := h.doffingRefs(ctx, data)
+		if err != nil {
+			return err
+		}
+		return h.updateDoffingRow(ctx, row, data, lotID, lineID, operatorID)
+
+	case "bobbin_grades":
+		// 质检明细是历史事实：同一条重传不应覆盖已有结论，故只增不改。
+		return fmt.Errorf("bobbin_grades 只增不改，不支持 update")
+
+	default:
+		return fmt.Errorf("unknown table: %s", entry.Table)
+	}
 }
 
-// handleDelete 处理删除操作。理由同 handleUpdate：未实现即拒绝，不得假报成功。
+// businessKeyFromEntry 读取 update 载荷中的业务编号，并返回其字段名。
+//
+// 表名到字段名的映射集中在 entityBusinessKey，避免每个分支各写一份字符串
+// （拼错时要等运行期才发现）。业务编号必填：既用于定位，也用于校验命中
+// 的行就是载荷声明的那一条。
+func businessKeyFromEntry(entry *models.UploadEntry) (field, value string, err error) {
+	f, ok := entityBusinessKey[entry.Table]
+	if !ok {
+		return "", "", fmt.Errorf("表 %s 没有业务编号", entry.Table)
+	}
+	value = getString(entry.Data, f)
+	if value == "" {
+		return f, "", fmt.Errorf("missing %s（update 需要业务编号定位并校验记录）", f)
+	}
+	return f, value, nil
+}
+
+// updateTargetMissing 返回 update 目标不存在的可读错误。
+func updateTargetMissing(id uuid.UUID) error {
+	return fmt.Errorf("记录 %s 不存在（update 不补建；create 是幂等 upsert，重发 create 才是恢复通道）", id)
+}
+
+// businessKeyMismatch 返回「载荷业务编号与命中行不一致」的可读错误。
+func businessKeyMismatch(field, payloadKey string, rowID uuid.UUID, storedKey string) error {
+	return fmt.Errorf("载荷 %s=%q 与命中行 %s 的 %s=%q 不一致（拒绝把数据写到另一行）",
+		field, payloadKey, rowID, field, storedKey)
+}
+
+// handleDelete 处理删除操作（幂等）。
+//
+// 定位规则与 update 一致：先按 ID、载荷带业务编号时再按编号认领。拿到的是
+// Center 行 ID 而不是 entry.ID —— 认领过的行两端 ID 不同，必须删 Center 的
+// 那一行，否则会留下孤儿。
+//
+// 目标不存在视为成功：delete 的后置条件（记录不存在）本已成立，重发/重试
+// 因此天然安全。这是唯一「未写任何行却计 applied」的路径，与「未实现操作
+// 假报成功」性质不同：那里终态未达成，这里终态本就成立。
+//
+// 不做级联删除，最终行为交给数据库外键：
+//   - barrels/pallets/doffings/bobbins → lots 与 bobbin_grades → bobbins
+//     都是 NoAction：仍有子记录时删除失败并计 rejected，错误提示先删子记录；
+//   - bobbins 的 barrel_id/pallet_id/carton_id 是 SetNull：删桶/托盘/纸箱
+//     会静默解除丝锭的挂载关系而保留丝锭本身。这是显式契约，不是副作用。
+//
+// 不校验设备归属：create 本来也允许按业务编号跨设备认领，delete 沿用同一
+// 信任模型；收紧归属需要跨表的授权策略，不在本次范围内。
 func (h *UploadHandler) handleDelete(ctx context.Context, entry *models.UploadEntry) error {
-	return fmt.Errorf("unsupported operation: %s", entry.Operation)
+	id, err := entryRecordID(entry)
+	if err != nil {
+		return err
+	}
+	data := entry.Data
+
+	switch entry.Table {
+	case "lots":
+		row, err := h.lookupLotForDelete(ctx, id, getString(data, "lot_number"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("lots", id)
+		}
+		return h.deleteCenterRow(ctx, "lots", row.ID, h.client.Lot.DeleteOneID(row.ID))
+
+	case "pallets":
+		row, err := h.lookupPalletForDelete(ctx, id, getString(data, "pallet_code"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("pallets", id)
+		}
+		return h.deleteCenterRow(ctx, "pallets", row.ID, h.client.Pallet.DeleteOneID(row.ID))
+
+	case "barrels":
+		row, err := h.lookupBarrelForDelete(ctx, id, getString(data, "barrel_number"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("barrels", id)
+		}
+		return h.deleteCenterRow(ctx, "barrels", row.ID, h.client.Barrel.DeleteOneID(row.ID))
+
+	case "cartons":
+		row, err := h.lookupCartonForDelete(ctx, id, getString(data, "carton_number"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("cartons", id)
+		}
+		return h.deleteCenterRow(ctx, "cartons", row.ID, h.client.Carton.DeleteOneID(row.ID))
+
+	case "modules":
+		row, err := h.lookupModuleForDelete(ctx, id, getString(data, "module_number"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("modules", id)
+		}
+		return h.deleteCenterRow(ctx, "modules", row.ID, h.client.Module.DeleteOneID(row.ID))
+
+	case "bobbins":
+		row, err := h.lookupBobbinForDelete(ctx, id, getString(data, "bobbin_number"))
+		if err != nil {
+			return err
+		}
+		if row == nil {
+			return doneDeleteMissing("bobbins", id)
+		}
+		return h.deleteCenterRow(ctx, "bobbins", row.ID, h.client.Bobbin.DeleteOneID(row.ID))
+
+	case "doffings":
+		// 叶子表，无业务编号：仅按 ID 删除。
+		exists, err := h.client.Doffing.Query().Where(doffing.IDEQ(id)).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return doneDeleteMissing("doffings", id)
+		}
+		return h.deleteCenterRow(ctx, "doffings", id, h.client.Doffing.DeleteOneID(id))
+
+	case "bobbin_grades":
+		// 叶子表：update 被拒（只增不改），delete 允许，用于清理误采/测试数据。
+		exists, err := h.client.BobbinGrade.Query().Where(bobbingrade.IDEQ(id)).Exist(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return doneDeleteMissing("bobbin_grades", id)
+		}
+		return h.deleteCenterRow(ctx, "bobbin_grades", id, h.client.BobbinGrade.DeleteOneID(id))
+
+	default:
+		return fmt.Errorf("unknown table: %s", entry.Table)
+	}
+}
+
+// doneDeleteMissing 记录「删除目标已不存在」并返回 nil：delete 是幂等的。
+func doneDeleteMissing(table string, id uuid.UUID) error {
+	log.Printf("🗑️  Delete %s/%s: 目标不存在，按幂等成功处理", table, id)
+	return nil
+}
+
+// deleteOneExecer 是各实体 DeleteOneID(...).Exec 的共同签名。
+type deleteOneExecer interface {
+	Exec(context.Context) error
+}
+
+// deleteCenterRow 执行删除并翻译结果：
+//   - 成功 → 记日志后返回 nil；
+//   - ent.IsNotFound → 并发删除（另一请求已删掉该行），终态相同，按成功处理；
+//   - ent.IsConstraintError → 外键仍是 NoAction，包装成可操作的原因；
+//   - 其它 → 原样返回，交由上层计重试。
+func (h *UploadHandler) deleteCenterRow(ctx context.Context, table string, id uuid.UUID, one deleteOneExecer) error {
+	if err := one.Exec(ctx); err != nil {
+		switch {
+		case ent.IsNotFound(err):
+			return doneDeleteMissing(table, id)
+		case ent.IsConstraintError(err):
+			return fmt.Errorf("仍被其他表引用，需先删除子记录: %w", err)
+		default:
+			return err
+		}
+	}
+	log.Printf("🗑️  Deleted %s: %s", table, id)
+	return nil
+}
+
+// lookupLotForDelete 定位待删批次：带编号时沿用 resolveXxx 的「先 ID 后编号」，
+// 缺省时仅按 ID —— 空编号不参与查询，否则会多一次无意义的唯一键检索，
+// 也与「业务编号可缺省」的契约不符。
+//
+// 带编号时必须校验命中行的编号与载荷一致：resolveXxx 先按 ID 命中即返回，
+// 若不比对，载荷声明 B 而 ID 命中 A 时会静默删掉 A。update 已有同等守卫
+// （businessKeyMismatch），delete 的破坏性更大，必须对齐。
+func (h *UploadHandler) lookupLotForDelete(ctx context.Context, id uuid.UUID, number string) (*ent.Lot, error) {
+	if number != "" {
+		row, err := h.resolveLot(ctx, id, number)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.LotNumber != number {
+			return nil, businessKeyMismatch("lot_number", number, row.ID, row.LotNumber)
+		}
+		return row, nil
+	}
+	row, err := h.client.Lot.Query().Where(lot.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (h *UploadHandler) lookupPalletForDelete(ctx context.Context, id uuid.UUID, code string) (*ent.Pallet, error) {
+	if code != "" {
+		row, err := h.resolvePallet(ctx, id, code)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.PalletCode != code {
+			return nil, businessKeyMismatch("pallet_code", code, row.ID, row.PalletCode)
+		}
+		return row, nil
+	}
+	row, err := h.client.Pallet.Query().Where(pallet.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (h *UploadHandler) lookupBarrelForDelete(ctx context.Context, id uuid.UUID, number string) (*ent.Barrel, error) {
+	if number != "" {
+		row, err := h.resolveBarrel(ctx, id, number)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.BarrelNumber != number {
+			return nil, businessKeyMismatch("barrel_number", number, row.ID, row.BarrelNumber)
+		}
+		return row, nil
+	}
+	row, err := h.client.Barrel.Query().Where(barrel.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (h *UploadHandler) lookupCartonForDelete(ctx context.Context, id uuid.UUID, number string) (*ent.Carton, error) {
+	if number != "" {
+		row, err := h.resolveCarton(ctx, id, number)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.CartonNumber != number {
+			return nil, businessKeyMismatch("carton_number", number, row.ID, row.CartonNumber)
+		}
+		return row, nil
+	}
+	row, err := h.client.Carton.Query().Where(carton.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (h *UploadHandler) lookupModuleForDelete(ctx context.Context, id uuid.UUID, number string) (*ent.Module, error) {
+	if number != "" {
+		row, err := h.resolveModule(ctx, id, number)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.ModuleNumber != number {
+			return nil, businessKeyMismatch("module_number", number, row.ID, row.ModuleNumber)
+		}
+		return row, nil
+	}
+	row, err := h.client.Module.Query().Where(module.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
+func (h *UploadHandler) lookupBobbinForDelete(ctx context.Context, id uuid.UUID, number string) (*ent.Bobbin, error) {
+	if number != "" {
+		row, err := h.resolveBobbin(ctx, id, number)
+		if err != nil || row == nil {
+			return row, err
+		}
+		if row.BobbinNumber != number {
+			return nil, businessKeyMismatch("bobbin_number", number, row.ID, row.BobbinNumber)
+		}
+		return row, nil
+	}
+	row, err := h.client.Bobbin.Query().Where(bobbin.IDEQ(id)).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
 }
 
 // 辅助函数：从map中提取各种类型的值
@@ -1239,6 +1815,25 @@ func getFloatPtr(m map[string]interface{}, key string) *float64 {
 	if v, ok := m[key]; ok && v != nil {
 		if f, ok := v.(float64); ok {
 			return &f
+		}
+	}
+	return nil
+}
+
+// getIntPtr 与 getFloatPtr 同理：缺键返回 nil，供 Optional(Min/Max) 字段的
+// Nillable setter 使用 —— 直接 getInt 会得到 0 并触发 Min(1) 校验失败。
+// JSON 解码后整数是 float64，这里转换回 int。
+func getIntPtr(m map[string]interface{}, key string) *int {
+	if v, ok := m[key]; ok && v != nil {
+		switch n := v.(type) {
+		case int:
+			return &n
+		case int64:
+			i := int(n)
+			return &i
+		case float64:
+			i := int(n)
+			return &i
 		}
 	}
 	return nil

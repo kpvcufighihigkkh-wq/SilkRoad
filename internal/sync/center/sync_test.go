@@ -3,6 +3,7 @@ package center_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 	"github.com/yourusername/igh-silkroad/internal/sync/center"
 	"github.com/yourusername/igh-silkroad/internal/sync/models"
 
@@ -242,6 +244,55 @@ func TestBaseDataProvider_HandlePullRequest(t *testing.T) {
 	t.Logf("✅ Pull test passed: got %d spinning lines", len(resp.Data["spinning_lines"]))
 }
 
+// 边端账号与中心账号各自独立：base-data 不得下发 users，更不得泄露密码哈希。
+//
+// 这是协议级的回归锁：getTableData 对未知表返回 nil,nil，今天即使边端请求
+// users 也拿不到数据；但将来若有人「顺手」把 users 加进 switch，本用例会立刻
+// 变红。密码哈希一旦经网络落到每台边端 SQLite，凭证暴露面会成倍扩大。
+func TestBaseDataProvider_UsersTableNeverLeaksPasswordHash(t *testing.T) {
+	client := setupTestClient(t)
+	ctx := context.Background()
+
+	// 库里必须真的存在带哈希的用户，否则「没泄露」是空转
+	if _, err := client.User.Create().
+		SetUsername("admin-leakcheck").
+		SetPasswordHash("240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9").
+		SetFullName("管理员").
+		SetRole(user.RoleAdmin).
+		SetIsActive(true).
+		Save(ctx); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+
+	provider := center.NewBaseDataProvider(client)
+	resp, err := provider.HandlePullRequest(ctx, &models.BaseDataPullRequest{
+		EdgeID: "edge-001",
+		Tables: []string{"users"},
+	})
+	if err != nil {
+		t.Fatalf("HandlePullRequest failed: %v", err)
+	}
+
+	if rows := resp.Data["users"]; len(rows) != 0 {
+		t.Errorf("data.users 应为空，实际返回 %d 行", len(rows))
+	}
+
+	raw, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatalf("marshal response: %v", err)
+	}
+	body := string(raw)
+	if strings.Contains(body, "password_hash") {
+		t.Errorf("base-data 响应出现 password_hash: %s", body)
+	}
+	if strings.Contains(body, "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9") {
+		t.Errorf("base-data 响应泄露了密码哈希: %s", body)
+	}
+	if strings.Contains(body, "admin-leakcheck") {
+		t.Errorf("base-data 响应泄露了用户名: %s", body)
+	}
+}
+
 func TestSortEntriesByDependency(t *testing.T) {
 	lotID := uuid.New()
 	barrelID := uuid.New()
@@ -283,6 +334,37 @@ func TestSortEntriesByDependency_StableForUnknownTables(t *testing.T) {
 }
 
 // 载荷中的 edge_id 必须被忽略，使用请求级 EdgeID
+// delete 必须子先父后，且与 create/update 混排时仍保持全序。
+//
+// 比较键是 (阶段, 依赖序)：非 delete 在前并升序（父先建），delete 在后并
+// 降序（子先删）。若只在「两边都是 delete」时反转 rank，比较关系会随比较
+// 对象变化而不满足传递性，sort.SliceStable 的结果将不确定。
+func TestSortEntriesByDependency_DeletesChildrenFirst(t *testing.T) {
+	entries := []models.UploadEntry{
+		{Table: "lots", Operation: "delete", ID: uuid.New()},
+		{Table: "bobbins", Operation: "delete", ID: uuid.New()},
+		{Table: "bobbin_grades", Operation: "delete", ID: uuid.New()},
+		{Table: "bobbins", Operation: "create", ID: uuid.New()},
+		{Table: "lots", Operation: "create", ID: uuid.New()},
+	}
+
+	sorted := center.SortEntriesByDependency(entries)
+
+	want := []struct{ table, op string }{
+		{"lots", "create"},
+		{"bobbins", "create"},
+		{"bobbin_grades", "delete"}, // 未知表在 delete 阶段排最前
+		{"bobbins", "delete"},
+		{"lots", "delete"},
+	}
+	for i, w := range want {
+		if sorted[i].Table != w.table || sorted[i].Operation != w.op {
+			t.Errorf("位置 %d = %s/%s, want %s/%s",
+				i, sorted[i].Operation, sorted[i].Table, w.op, w.table)
+		}
+	}
+}
+
 func TestCreateLot_IgnoresPayloadEdgeID(t *testing.T) {
 	client := setupTestClient(t)
 	defer client.Close()
@@ -1602,47 +1684,848 @@ func TestUpsertBobbinGrade_InvalidInspectorIDRejected(t *testing.T) {
 	}
 }
 
-// 未实现的 update / delete 操作必须被**拒绝**，不得被计为 applied。
+// 未知操作（如 upsert/patch）必须被**拒绝**，不得被计为 applied。
 //
-// applyEntry 把 "update"/"delete" 分派给两个仅有 // TODO 的处理函数；它们
-// 直接返回 nil 时，HandleUpload 的 `err == nil → applied++` 会让一条什么都没
-// 写入的记录被回报为「已应用」—— 与「身份被伪造」「桶被静默丢弃」同属一类
-// 失败：调用方看到成功，系统里却没有对应的数据。
+// 这是原来「update/delete 未实现 → 必须拒绝」用例的替代：update/delete 已
+// 实现真实行为（见下方用例），但"未知操作"这一分支仍需守住 —— applyEntry
+// 只要漏掉 default 分支并返回 nil，一条什么都没写入的记录就会被回报为
+// 「已应用」，正是本同步机制要消灭的那类失败。
+func TestUploadHandler_UnknownOperationRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table:     "lots",
+		Operation: "upsert",
+		ID:        uuid.New(),
+		Data:      map[string]interface{}{"lot_number": "LOT-OP-UPSERT"},
+	})
+
+	if resp.Applied != 0 {
+		t.Errorf("Applied = %d, want 0（未知操作不得计为已应用）", resp.Applied)
+	}
+	if resp.Rejected != 1 {
+		t.Fatalf("Rejected = %d, want 1（errors=%v）", resp.Rejected, resp.Errors)
+	}
+	// 错误信息必须点名操作类型，否则运维从 errors 里看不出被拒的原因。
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "upsert") {
+		t.Errorf("Errors = %v, want 含操作名 %q 的一条", resp.Errors, "upsert")
+	}
+}
+
+// uploadEntries 用当前测试库的权威设备身份提交一批条目。
+func uploadEntries(t *testing.T, client *ent.Client, entries ...models.UploadEntry) *models.UploadResponse {
+	t.Helper()
+	resp, err := center.NewUploadHandler(client).HandleUpload(context.Background(), &models.UploadRequest{
+		EdgeID:  edgeRowID(t, client).String(),
+		Entries: entries,
+	})
+	if err != nil {
+		t.Fatalf("HandleUpload: %v", err)
+	}
+	return resp
+}
+
+// seedLot 直接在 Center 落一条批次，模拟「历史/人工创建」的行。
+func seedLot(t *testing.T, client *ent.Client, number string) *ent.Lot {
+	t.Helper()
+	row, err := client.Lot.Create().
+		SetLotNumber(number).
+		SetProductType(lot.ProductType("FDY")).
+		SetPlannedQuantity(10).
+		Save(context.Background())
+	if err != nil {
+		t.Fatalf("seed lot %s: %v", number, err)
+	}
+	return row
+}
+
+// updateLotEntry 构造一条「整行以 Edge 为准」的批次更新载荷。
 //
-// 当前 Edge 侧所有采集器都硬编码 Operation: "create"，本条路径正常运行时
-// 不可达；这个用例把「不可达」变成「即使可达也必须显式失败」。
-func TestUploadHandler_UnsupportedOperationRejected(t *testing.T) {
-	for _, op := range []string{"update", "delete"} {
-		t.Run(op, func(t *testing.T) {
+// update 要求完整记录：载荷缺键的可空字段会按 create 口径落零值/NULL，
+// 故这里补全业务字段，再由调用方覆盖关心的一两项。
+func updateLotEntry(id uuid.UUID, number string, overrides map[string]interface{}) models.UploadEntry {
+	payload := map[string]interface{}{
+		"id":               id.String(),
+		"lot_number":       number,
+		"product_type":     "FDY",
+		"planned_quantity": 10,
+		"actual_quantity":  0,
+		"status":           "in_progress",
+	}
+	for k, v := range overrides {
+		payload[k] = v
+	}
+	return models.UploadEntry{Table: "lots", Operation: "update", ID: id, Data: payload}
+}
+
+// update 命中既有行：原地覆盖业务字段，不新建、不换 ID。
+func TestUpdateLot_OverwritesExistingRow(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	row := seedLot(t, client, "LOT-UPD-1")
+
+	resp := uploadEntries(t, client, updateLotEntry(row.ID, "LOT-UPD-1", map[string]interface{}{
+		"planned_quantity": 30,
+		"actual_quantity":  12,
+		"status":           "completed",
+	}))
+	if resp.Applied != 1 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 1/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+
+	if n, err := client.Lot.Query().Where(lot.LotNumberEQ("LOT-UPD-1")).Count(ctx); err != nil {
+		t.Fatalf("count: %v", err)
+	} else if n != 1 {
+		t.Errorf("行数 = %d, want 1（update 不得新建行）", n)
+	}
+
+	got, err := client.Lot.Get(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PlannedQuantity != 30 || got.ActualQuantity != 12 || string(got.Status) != "completed" {
+		t.Errorf("更新未落库: planned=%d actual=%d status=%q",
+			got.PlannedQuantity, got.ActualQuantity, got.Status)
+	}
+}
+
+// 载荷里的中心权威字段必须被忽略：id、edge_id、is_locked、同步元数据、created_at。
+//
+// 这些字段或由 Center 维护（同步状态/重试次数），或是历史事实（来源设备、
+// 创建时间，schema 里 created_at 还是 Immutable）。若 update 采信载荷，
+// 任一持有合法凭证的 Edge 都能改写记录的归属与审计信息。
+func TestUpdateLot_IgnoresAuthoritativeFieldsInPayload(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	otherEdge, err := client.Edge.Create().
+		SetEdgeCode("edge-other-source").
+		SetEdgeName("另一台来源设备").
+		SetIPAddress("10.0.0.9").
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("seed edge: %v", err)
+	}
+
+	createdAt := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	row, err := client.Lot.Create().
+		SetLotNumber("LOT-UPD-HDR-1").
+		SetProductType(lot.ProductType("FDY")).
+		SetPlannedQuantity(10).
+		SetIsLocked(true).
+		SetSyncStatus(lot.SyncStatusSynced).
+		SetSyncRetryCount(3).
+		SetCreatedAt(createdAt).
+		SetEdgeID(otherEdge.ID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("seed lot: %v", err)
+	}
+
+	resp := uploadEntries(t, client, updateLotEntry(row.ID, "LOT-UPD-HDR-1", map[string]interface{}{
+		"planned_quantity": 25,
+		"status":           "completed",
+		// 以下全是伪造值：必须被忽略
+		"is_locked":        false,
+		"sync_status":      "pending",
+		"sync_retry_count": 99,
+		"created_at":       time.Now(),
+		"edge_id":          uuid.New().String(),
+		"lot_id":           uuid.New().String(),
+	}))
+	if resp.Applied != 1 {
+		t.Fatalf("applied = %d, want 1; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	got, err := client.Lot.Get(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PlannedQuantity != 25 || string(got.Status) != "completed" {
+		t.Errorf("业务字段未更新: planned=%d status=%q", got.PlannedQuantity, got.Status)
+	}
+	if !got.IsLocked {
+		t.Error("IsLocked 被载荷改写：锁定状态属 Center 管理，边端无权解除")
+	}
+	if string(got.SyncStatus) != "synced" || got.SyncRetryCount != 3 {
+		t.Errorf("同步元数据被改写: status=%q retry=%d", got.SyncStatus, got.SyncRetryCount)
+	}
+	if !got.CreatedAt.UTC().Equal(createdAt.UTC()) {
+		t.Errorf("CreatedAt = %v, want %v（Immutable 字段不得改写）", got.CreatedAt, createdAt)
+	}
+	if got.EdgeID != otherEdge.ID {
+		t.Errorf("EdgeID = %v, want %v（来源设备是历史事实，不得覆盖）", got.EdgeID, otherEdge.ID)
+	}
+}
+
+// update 目标不存在：拒绝而不是补建。
+//
+// 部分载荷补建会写出半截行；create 本身是幂等 upsert，重发 create 才是
+// 恢复通道。静默补建还会掩盖丢失的 create —— 那正是要暴露的故障。
+func TestUpdateLot_MissingTargetRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	missingID := uuid.New()
+	resp := uploadEntries(t, client, updateLotEntry(missingID, "LOT-UPD-MISSING", nil))
+
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 ||
+		!strings.Contains(resp.Errors[0], "update") || !strings.Contains(resp.Errors[0], "lots") {
+		t.Errorf("Errors = %v, want 一条同时点名操作与表名的错误", resp.Errors)
+	}
+	if n, err := client.Lot.Query().Where(lot.LotNumberEQ("LOT-UPD-MISSING")).Count(ctx); err != nil {
+		t.Fatalf("count: %v", err)
+	} else if n != 0 {
+		t.Errorf("行数 = %d, want 0（update 不得补建）", n)
+	}
+}
+
+// 业务编号是 update 的定位与校验依据，缺失即拒绝（部分更新的最低守门）。
+func TestUpdateLot_MissingBusinessKeyRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	row := seedLot(t, client, "LOT-UPD-NOKEY")
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "lots", Operation: "update", ID: row.ID,
+		Data: map[string]interface{}{"id": row.ID.String(), "planned_quantity": 99},
+	})
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "lot_number") {
+		t.Errorf("Errors = %v, want 点名缺失的 lot_number", resp.Errors)
+	}
+
+	got, err := client.Lot.Get(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PlannedQuantity != 10 {
+		t.Errorf("PlannedQuantity = %d, want 10（被拒的条目不得落库）", got.PlannedQuantity)
+	}
+}
+
+// 载荷业务编号与命中的行不一致时拒绝：否则会把 A 的数据写到 B 上。
+func TestUpdateLot_BusinessKeyMismatchRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	rowA := seedLot(t, client, "LOT-UPD-A")
+	rowB := seedLot(t, client, "LOT-UPD-B")
+
+	// entry.ID 命中 A，但载荷声明的是 B 的编号
+	resp := uploadEntries(t, client, updateLotEntry(rowA.ID, "LOT-UPD-B", map[string]interface{}{
+		"planned_quantity": 99,
+	}))
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "不一致") {
+		t.Errorf("Errors = %v, want 说明编号不一致", resp.Errors)
+	}
+
+	for _, row := range []*ent.Lot{rowA, rowB} {
+		got, err := client.Lot.Get(ctx, row.ID)
+		if err != nil {
+			t.Fatalf("get %s: %v", row.LotNumber, err)
+		}
+		if got.PlannedQuantity != 10 {
+			t.Errorf("%s PlannedQuantity = %d, want 10（被拒的条目不得落库）",
+				row.LotNumber, got.PlannedQuantity)
+		}
+	}
+}
+
+// ID 未命中但业务编号命中：认领 Center 既有行并保留其 ID。
+//
+// 与 create 的认领契约一致：两端 UUID 由各自生成，业务编号才是跨端身份；
+// Center 侧 lot_id 引用（落纱/丝饼）指向既有行，换 ID 会断开。
+func TestUpdateLot_ClaimsExistingByLotNumber(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	center := seedLot(t, client, "LOT-UPD-CLAIM")
+	edgeLocalID := uuid.New()
+
+	resp := uploadEntries(t, client, updateLotEntry(edgeLocalID, "LOT-UPD-CLAIM", map[string]interface{}{
+		"planned_quantity": 77,
+		"status":           "completed",
+	}))
+	if resp.Applied != 1 {
+		t.Fatalf("applied = %d, want 1; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	if n, err := client.Lot.Query().Where(lot.LotNumberEQ("LOT-UPD-CLAIM")).Count(ctx); err != nil {
+		t.Fatalf("count: %v", err)
+	} else if n != 1 {
+		t.Errorf("行数 = %d, want 1（应认领既有行，不得新建）", n)
+	}
+	got, err := client.Lot.Get(ctx, center.ID)
+	if err != nil {
+		t.Fatalf("get center row: %v", err)
+	}
+	if got.PlannedQuantity != 77 {
+		t.Errorf("PlannedQuantity = %d, want 77（应更新认领到的 Center 行）", got.PlannedQuantity)
+	}
+	if _, err := client.Lot.Get(ctx, edgeLocalID); !ent.IsNotFound(err) {
+		t.Errorf("Edge 本地 ID 的行不应存在: err=%v", err)
+	}
+}
+
+// 顶层 ID 与载荷 ID 不一致时拒绝：任选一个都可能改到另一行。
+func TestUpdateLot_ConflictingIDsRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	row := seedLot(t, client, "LOT-UPD-CONFLICT")
+	otherID := uuid.New()
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "lots", Operation: "update", ID: otherID,
+		Data: map[string]interface{}{
+			"id":               row.ID.String(),
+			"lot_number":       "LOT-UPD-CONFLICT",
+			"product_type":     "FDY",
+			"planned_quantity": 99,
+			"status":           "completed",
+		},
+	})
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "不一致") {
+		t.Errorf("Errors = %v, want 说明 ID 不一致", resp.Errors)
+	}
+
+	got, err := client.Lot.Get(ctx, row.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PlannedQuantity != 10 {
+		t.Errorf("PlannedQuantity = %d, want 10（被拒的条目不得落库）", got.PlannedQuantity)
+	}
+}
+
+// entryRecordID 的五种身份形态：两者一致 / 仅顶层 / 仅载荷 / 不一致 / 都缺失。
+//
+// 通过公开的 update 路径验证：helper 是未导出的，但它的可观测契约就是
+// 「同一条 update 是命中、拒绝还是因缺 ID 拒绝」。
+func TestUpdateLot_EntryIDResolution(t *testing.T) {
+	cases := []struct {
+		name        string
+		topLevel    func(rowID uuid.UUID) uuid.UUID
+		payloadID   func(rowID uuid.UUID) string
+		wantApplied int
+		wantErrSub  string
+	}{
+		{
+			name:        "两者一致",
+			topLevel:    func(rowID uuid.UUID) uuid.UUID { return rowID },
+			payloadID:   func(rowID uuid.UUID) string { return rowID.String() },
+			wantApplied: 1,
+		},
+		{
+			name:        "仅顶层",
+			topLevel:    func(rowID uuid.UUID) uuid.UUID { return rowID },
+			wantApplied: 1,
+		},
+		{
+			name:        "仅载荷",
+			payloadID:   func(rowID uuid.UUID) string { return rowID.String() },
+			wantApplied: 1,
+		},
+		{
+			name:       "不一致",
+			topLevel:   func(uuid.UUID) uuid.UUID { return uuid.New() },
+			payloadID:  func(rowID uuid.UUID) string { return rowID.String() },
+			wantErrSub: "不一致",
+		},
+		{
+			name:       "都缺失",
+			wantErrSub: "id",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			client := setupTestClient(t)
 			defer client.Close()
-			ctx := context.Background()
 
-			handler := center.NewUploadHandler(client)
-			resp, err := handler.HandleUpload(ctx, &models.UploadRequest{
-				EdgeID: edgeRowID(t, client).String(),
-				Entries: []models.UploadEntry{{
-					Table:     "lots",
-					Operation: op,
-					ID:        uuid.New(),
-					Data:      map[string]interface{}{"lot_number": "LOT-OP-" + op},
-				}},
+			row := seedLot(t, client, "LOT-UPD-ID")
+			entry := updateLotEntry(row.ID, "LOT-UPD-ID", map[string]interface{}{
+				"status": "completed",
 			})
-			if err != nil {
-				t.Fatalf("HandleUpload: %v", err)
+			// 先清空两种来源，再按用例注入
+			entry.ID = uuid.Nil
+			delete(entry.Data, "id")
+			if tc.topLevel != nil {
+				entry.ID = tc.topLevel(row.ID)
+			}
+			if tc.payloadID != nil {
+				entry.Data["id"] = tc.payloadID(row.ID)
 			}
 
-			if resp.Applied != 0 {
-				t.Errorf("Applied = %d, want 0（%s 未实现，不得计为已应用）", resp.Applied, op)
+			resp := uploadEntries(t, client, entry)
+			if resp.Applied != tc.wantApplied {
+				t.Fatalf("applied = %d, want %d; errors=%v", resp.Applied, tc.wantApplied, resp.Errors)
 			}
-			if resp.Rejected != 1 {
-				t.Fatalf("Rejected = %d, want 1（errors=%v）", resp.Rejected, resp.Errors)
-			}
-			// 错误信息必须点名操作类型，否则运维从 errors 里看不出被拒的原因。
-			if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], op) {
-				t.Errorf("Errors = %v, want 含操作名 %q 的一条", resp.Errors, op)
+			if tc.wantApplied == 0 {
+				if resp.Rejected != 1 {
+					t.Fatalf("rejected = %d, want 1", resp.Rejected)
+				}
+				if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], tc.wantErrSub) {
+					t.Errorf("Errors = %v, want 含 %q", resp.Errors, tc.wantErrSub)
+				}
 			}
 		})
+	}
+}
+
+// bobbin_grades 只增不改：质检结论是历史事实，update 必须显式拒绝（delete 允许）。
+func TestUpdateBobbinGrade_Rejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+
+	gradeID := uuid.New()
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbin_grades", Operation: "update", ID: gradeID,
+		Data: map[string]interface{}{
+			"id":            gradeID.String(),
+			"bobbin_number": "BOBBIN-UPD-GRADE",
+			"grade":         "A",
+		},
+	})
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "只增不改") {
+		t.Errorf("Errors = %v, want 说明只增不改", resp.Errors)
+	}
+}
+
+// update 落纱：doffings 无业务编号，按 ID 命中后复用 create 的更新段落库。
+func TestUpdateDoffing_UpdatesInPlace(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	lotRow := seedLot(t, client, "LOT-UPD-DOFF")
+	doffingID := uuid.New()
+	lineID := uuid.New()
+
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "doffings", Operation: "create", ID: doffingID,
+		Data: map[string]interface{}{
+			"id":                doffingID.String(),
+			"lot_number":        "LOT-UPD-DOFF",
+			"spinning_line_id":  lineID.String(),
+			"spinning_position": 1,
+			"status":            "pending",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("create applied = %d, want 1; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "doffings", Operation: "update", ID: doffingID,
+		Data: map[string]interface{}{
+			"id":                doffingID.String(),
+			"lot_number":        "LOT-UPD-DOFF",
+			"spinning_line_id":  lineID.String(),
+			"spinning_position": 4,
+			"status":            "cancelled",
+		},
+	})
+	if resp.Applied != 1 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 1/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+
+	got, err := client.Doffing.Get(ctx, doffingID)
+	if err != nil {
+		t.Fatalf("get doffing: %v", err)
+	}
+	if string(got.Status) != "cancelled" || got.SpinningPosition != 4 {
+		t.Errorf("更新未落库: status=%q position=%d", got.Status, got.SpinningPosition)
+	}
+	if got.LotID != lotRow.ID {
+		t.Errorf("LotID = %v, want %v", got.LotID, lotRow.ID)
+	}
+}
+
+// delete 命中记录：行消失且计 applied。
+func TestDeleteBobbin_RemovesRow(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	seedLot(t, client, "LOT-DEL-1")
+	bobbinID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "create", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-DEL-1",
+			"lot_number":        "LOT-DEL-1",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "producing",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("create applied = %d, want 1; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "delete", ID: bobbinID,
+	})
+	if resp.Applied != 1 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 1/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if exists, err := client.Bobbin.Query().Where(bobbin.IDEQ(bobbinID)).Exist(ctx); err != nil {
+		t.Fatalf("exist: %v", err)
+	} else if exists {
+		t.Error("丝锭行仍存在：delete 未生效")
+	}
+}
+
+// delete 不存在的记录：后置条件（不存在）本就成立，两次都应计 applied，
+// 且不产生 errors。这是唯一「未写任何行却计 applied」的情形。
+func TestDeleteLot_MissingIsIdempotentSuccess(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+
+	missingID := uuid.New()
+	for i := 0; i < 2; i++ {
+		resp := uploadEntries(t, client, models.UploadEntry{
+			Table: "lots", Operation: "delete", ID: missingID,
+		})
+		if resp.Applied != 1 || resp.Rejected != 0 || len(resp.Errors) != 0 {
+			t.Fatalf("第 %d 次: applied=%d rejected=%d errors=%v, want 1/0/[]",
+				i+1, resp.Applied, resp.Rejected, resp.Errors)
+		}
+	}
+}
+
+// 删除仍有子记录的批次：外键 NoAction 阻止，计 rejected 且父行完整保留。
+func TestDeleteLot_WithChildrenRejectedByForeignKey(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	lotRow := seedLot(t, client, "LOT-DEL-PARENT")
+	bobbinID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "create", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-DEL-CHILD",
+			"lot_number":        "LOT-DEL-PARENT",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "producing",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("seed bobbin: applied = %d; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "lots", Operation: "delete", ID: lotRow.ID,
+	})
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 ||
+		!strings.Contains(resp.Errors[0], "delete") ||
+		!strings.Contains(resp.Errors[0], "lots") ||
+		!strings.Contains(resp.Errors[0], "引用") {
+		t.Errorf("Errors = %v, want 点名 delete/lots 且说明被引用", resp.Errors)
+	}
+
+	if _, err := client.Lot.Get(ctx, lotRow.ID); err != nil {
+		t.Errorf("批次行应保留: %v", err)
+	}
+	if exists, err := client.Bobbin.Query().Where(bobbin.IDEQ(bobbinID)).Exist(ctx); err != nil {
+		t.Fatalf("exist: %v", err)
+	} else if !exists {
+		t.Error("子丝锭不应被删除：delete 不做级联")
+	}
+}
+
+// delete 载荷声明的编号与 ID 命中的行不一致时必须拒绝：
+// 否则会静默删掉「ID 指向的行」而不是「编号声明的行」，破坏性远大于 update。
+func TestDeleteLot_BusinessKeyMismatchRejected(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	lotA := seedLot(t, client, "LOT-DEL-MISMATCH-A")
+	seedLot(t, client, "LOT-DEL-MISMATCH-B")
+
+	// 用 A 的 ID，却声明 B 的编号
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "lots", Operation: "delete", ID: lotA.ID,
+		Data: map[string]interface{}{"lot_number": "LOT-DEL-MISMATCH-B"},
+	})
+	if resp.Applied != 0 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 0/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 ||
+		!strings.Contains(resp.Errors[0], "delete") ||
+		!strings.Contains(resp.Errors[0], "不一致") {
+		t.Errorf("Errors = %v, want 点名 delete 且说明编号不一致", resp.Errors)
+	}
+
+	// A 必须完好保留
+	if _, err := client.Lot.Get(ctx, lotA.ID); err != nil {
+		t.Errorf("批次 A 应保留（不得误删）: %v", err)
+	}
+}
+
+// Edge 发送的 barrel_position 必须落库；create 与 update 两条路径都要保留。
+// 缺键时用 Nillable setter 跳过，避免 0 触发 Min(1) 校验失败。
+func TestUpsertBobbin_PersistsBarrelPosition(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	seedLot(t, client, "LOT-BARREL-POS")
+	bobbinID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "create", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-BARREL-POS",
+			"lot_number":        "LOT-BARREL-POS",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "producing",
+			"barrel_position":   3,
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("create: applied=%d errors=%v", resp.Applied, resp.Errors)
+	}
+
+	row, err := client.Bobbin.Get(ctx, bobbinID)
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if row.BarrelPosition != 3 {
+		t.Errorf("create 后 BarrelPosition = %d, want 3（Edge 已发送却被丢弃）", row.BarrelPosition)
+	}
+
+	// update 改到 5，必须生效
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "update", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-BARREL-POS",
+			"lot_number":        "LOT-BARREL-POS",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "producing",
+			"barrel_position":   5,
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("update: applied=%d errors=%v", resp.Applied, resp.Errors)
+	}
+	row, err = client.Bobbin.Get(ctx, bobbinID)
+	if err != nil {
+		t.Fatalf("reload after update: %v", err)
+	}
+	if row.BarrelPosition != 5 {
+		t.Errorf("update 后 BarrelPosition = %d, want 5", row.BarrelPosition)
+	}
+}
+
+// 删除托盘：bobbins.pallet_id 是 SetNull，丝锭保留但解除挂载（显式契约）。
+func TestDeletePallet_NullsBobbinReference(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	seedLot(t, client, "LOT-DEL-PAL")
+	palletID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "pallets", Operation: "create", ID: palletID,
+		Data: map[string]interface{}{
+			"id":          palletID.String(),
+			"pallet_code": "PLT-DEL-1",
+			"lot_number":  "LOT-DEL-PAL",
+			"level":       1,
+			"status":      "completed",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("seed pallet: applied = %d; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	bobbinID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "create", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-DEL-PAL",
+			"lot_number":        "LOT-DEL-PAL",
+			"pallet_code":       "PLT-DEL-1",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "packed",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("seed bobbin: applied = %d; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "pallets", Operation: "delete", ID: palletID,
+	})
+	if resp.Applied != 1 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 1/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if _, err := client.Pallet.Get(ctx, palletID); !ent.IsNotFound(err) {
+		t.Errorf("托盘应已删除: err=%v", err)
+	}
+
+	got, err := client.Bobbin.Get(ctx, bobbinID)
+	if err != nil {
+		t.Fatalf("丝锭不应被删除: %v", err)
+	}
+	if got.PalletID != uuid.Nil {
+		t.Errorf("PalletID = %v, want nil（SetNull 应解除挂载）", got.PalletID)
+	}
+}
+
+// 同一批内 delete 必须子先父后：载荷父先子后，排序器仍应保证整批成功。
+func TestDeleteBatch_DeletesChildrenBeforeParents(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	lotRow := seedLot(t, client, "LOT-DEL-BATCH")
+	bobbinID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbins", Operation: "create", ID: bobbinID,
+		Data: map[string]interface{}{
+			"id":                bobbinID.String(),
+			"bobbin_number":     "BOBBIN-DEL-BATCH",
+			"lot_number":        "LOT-DEL-BATCH",
+			"spinning_position": 1,
+			"gross_weight":      5.0,
+			"net_weight":        4.5,
+			"status":            "producing",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("seed bobbin: applied = %d; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	gradeID := uuid.New()
+	if resp := uploadEntries(t, client, models.UploadEntry{
+		Table: "bobbin_grades", Operation: "create", ID: gradeID,
+		Data: map[string]interface{}{
+			"id":            gradeID.String(),
+			"bobbin_number": "BOBBIN-DEL-BATCH",
+			"grade":         "A",
+		},
+	}); resp.Applied != 1 {
+		t.Fatalf("seed bobbin grade: applied = %d; errors=%v", resp.Applied, resp.Errors)
+	}
+
+	// 载荷故意父先子后：排序器必须重排为 grade → bobbin → lot
+	resp := uploadEntries(t, client,
+		models.UploadEntry{Table: "lots", Operation: "delete", ID: lotRow.ID},
+		models.UploadEntry{Table: "bobbin_grades", Operation: "delete", ID: gradeID},
+		models.UploadEntry{Table: "bobbins", Operation: "delete", ID: bobbinID},
+	)
+	if resp.Applied != 3 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 3/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if n, err := client.Lot.Query().Count(ctx); err != nil {
+		t.Fatalf("count lots: %v", err)
+	} else if n != 0 {
+		t.Errorf("lots 行数 = %d, want 0", n)
+	}
+	if n, err := client.Bobbin.Query().Count(ctx); err != nil {
+		t.Fatalf("count bobbins: %v", err)
+	} else if n != 0 {
+		t.Errorf("bobbins 行数 = %d, want 0", n)
+	}
+	if n, err := client.BobbinGrade.Query().Count(ctx); err != nil {
+		t.Fatalf("count bobbin_grades: %v", err)
+	} else if n != 0 {
+		t.Errorf("bobbin_grades 行数 = %d, want 0", n)
+	}
+}
+
+// 同批 create 后 update 同一批次：按载荷顺序执行，两条都 applied，终态取 update 值。
+func TestUploadBatch_CreateThenUpdateSameLot(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+	ctx := context.Background()
+
+	lotID := uuid.New()
+	resp := uploadEntries(t, client,
+		models.UploadEntry{
+			Table: "lots", Operation: "create", ID: lotID,
+			Data: map[string]interface{}{
+				"id": lotID.String(), "lot_number": "LOT-MIX-1",
+				"product_type": "FDY", "planned_quantity": 10,
+				"actual_quantity": 0, "status": "in_progress",
+			},
+		},
+		models.UploadEntry{
+			Table: "lots", Operation: "update", ID: lotID,
+			Data: map[string]interface{}{
+				"id": lotID.String(), "lot_number": "LOT-MIX-1",
+				"product_type": "FDY", "planned_quantity": 42,
+				"actual_quantity": 7, "status": "completed",
+			},
+		},
+	)
+	if resp.Applied != 2 || resp.Rejected != 0 {
+		t.Fatalf("applied=%d rejected=%d, want 2/0; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+
+	got, err := client.Lot.Get(ctx, lotID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.PlannedQuantity != 42 || string(got.Status) != "completed" {
+		t.Errorf("终态应为 update 的值: planned=%d status=%q", got.PlannedQuantity, got.Status)
+	}
+}
+
+// 混合批：一条 update 成功、一条目标不存在 —— applied/rejected 各计 1，
+// errors 只有一条且点名 update。
+func TestUploadBatch_MixedUpdateResults(t *testing.T) {
+	client := setupTestClient(t)
+	defer client.Close()
+
+	okRow := seedLot(t, client, "LOT-MIX-OK")
+	resp := uploadEntries(t, client,
+		updateLotEntry(okRow.ID, "LOT-MIX-OK", map[string]interface{}{"status": "completed"}),
+		updateLotEntry(uuid.New(), "LOT-MIX-MISSING", nil),
+	)
+	if resp.Applied != 1 || resp.Rejected != 1 {
+		t.Fatalf("applied=%d rejected=%d, want 1/1; errors=%v", resp.Applied, resp.Rejected, resp.Errors)
+	}
+	if len(resp.Errors) != 1 || !strings.Contains(resp.Errors[0], "update") {
+		t.Errorf("Errors = %v, want 只有一条且点名 update", resp.Errors)
 	}
 }
 

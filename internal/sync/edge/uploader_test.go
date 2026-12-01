@@ -376,6 +376,74 @@ func TestUploader_Upload_PartialRejection_KeepsRejectedPending(t *testing.T) {
 	}
 }
 
+// Center 在错误串前加了 operation 前缀（"create bobbins/<id>: ..."），
+// Edge 必须仍能定位到被拒记录。否则解析失败会退化为整批重试，
+// 把本已成功的 create 也累加重试次数 —— 这是线上真实路径。
+func TestUploader_Upload_RejectedErrorWithOperationPrefix_StillLocatesID(t *testing.T) {
+	client := setupEdgeClient(t)
+	ctx := context.Background()
+
+	record, err := client.Lot.Create().
+		SetLotNumber("LOT-OPPREFIX").
+		SetProductType("FDY").
+		SetPlannedQuantity(100).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("failed creating lot: %v", err)
+	}
+
+	bobbinRow, err := client.Bobbin.Create().
+		SetBobbinNumber("BOBBIN-OPPREFIX").
+		SetLotID(record.ID).
+		SetSpinningPosition(1).
+		SetGrossWeight(1.5).
+		SetNetWeight(1.2).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("failed creating bobbin: %v", err)
+	}
+
+	// 复刻 handler.go 的新格式：fmt.Sprintf("%s %s/%s: %v", Operation, Table, ID, err)
+	rejectedMsg := fmt.Sprintf("create bobbins/%s: unknown table: bobbins", bobbinRow.ID)
+
+	srv, _ := newCenterStub(t, http.StatusOK, map[string]interface{}{
+		"applied":    1,
+		"rejected":   1,
+		"errors":     []string{rejectedMsg},
+		"new_cursor": 0,
+	})
+
+	u := edge.NewUploader(client, "edge-001", srv.URL, "token")
+	if _, err := u.Upload(ctx); err != nil {
+		t.Fatalf("Upload failed: %v", err)
+	}
+
+	// 成功的 lot 必须 synced、retry=0（没有被整批重试波及）
+	appliedLot, err := client.Lot.Get(ctx, record.ID)
+	if err != nil {
+		t.Fatalf("failed reloading lot: %v", err)
+	}
+	if appliedLot.SyncStatus != lot.SyncStatusSynced {
+		t.Errorf("已应用记录 SyncStatus = %q, want %q", appliedLot.SyncStatus, lot.SyncStatusSynced)
+	}
+	if appliedLot.SyncRetryCount != 0 {
+		t.Errorf("已应用记录 SyncRetryCount = %d, want 0（operation 前缀不该导致整批重试）",
+			appliedLot.SyncRetryCount)
+	}
+
+	// 被拒的 bobbin 仍 pending、retry=1
+	rejectedRow, err := client.Bobbin.Get(ctx, bobbinRow.ID)
+	if err != nil {
+		t.Fatalf("failed reloading bobbin: %v", err)
+	}
+	if rejectedRow.SyncStatus != bobbin.SyncStatusPending {
+		t.Errorf("被拒记录 SyncStatus = %q, want %q", rejectedRow.SyncStatus, bobbin.SyncStatusPending)
+	}
+	if rejectedRow.SyncRetryCount != 1 {
+		t.Errorf("被拒记录 SyncRetryCount = %d, want 1", rejectedRow.SyncRetryCount)
+	}
+}
+
 // 计数对不上时必须保守处理：整批不标记 synced，只累加重试次数。
 //
 // Center 返回 applied=5 而本批只有 1 条 —— 响应与请求不自洽，说明我们对响应的
