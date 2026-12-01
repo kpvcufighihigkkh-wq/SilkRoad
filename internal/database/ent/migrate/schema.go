@@ -8,6 +8,52 @@ import (
 )
 
 var (
+	// AuditLogsColumns holds the columns for the "audit_logs" table.
+	AuditLogsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "occurred_at", Type: field.TypeTime},
+		{Name: "actor_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "actor_username", Type: field.TypeString, Size: 50},
+		{Name: "actor_role", Type: field.TypeString, Size: 20},
+		{Name: "action", Type: field.TypeString, Size: 64},
+		{Name: "resource_type", Type: field.TypeString, Size: 50},
+		{Name: "resource_id", Type: field.TypeString, Size: 64},
+		{Name: "method", Type: field.TypeString, Size: 10},
+		{Name: "route", Type: field.TypeString, Size: 255},
+		{Name: "status_code", Type: field.TypeInt},
+		{Name: "result", Type: field.TypeString, Size: 10},
+		{Name: "ip", Type: field.TypeString, Size: 64},
+		{Name: "user_agent", Type: field.TypeString, Nullable: true, Size: 255},
+		{Name: "detail", Type: field.TypeJSON, Nullable: true},
+	}
+	// AuditLogsTable holds the schema information for the "audit_logs" table.
+	AuditLogsTable = &schema.Table{
+		Name:       "audit_logs",
+		Columns:    AuditLogsColumns,
+		PrimaryKey: []*schema.Column{AuditLogsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "auditlog_action",
+				Unique:  false,
+				Columns: []*schema.Column{AuditLogsColumns[5]},
+			},
+			{
+				Name:    "auditlog_actor_id",
+				Unique:  false,
+				Columns: []*schema.Column{AuditLogsColumns[2]},
+			},
+			{
+				Name:    "auditlog_resource_type_resource_id",
+				Unique:  false,
+				Columns: []*schema.Column{AuditLogsColumns[6], AuditLogsColumns[7]},
+			},
+			{
+				Name:    "auditlog_occurred_at",
+				Unique:  false,
+				Columns: []*schema.Column{AuditLogsColumns[1]},
+			},
+		},
+	}
 	// BarrelsColumns holds the columns for the "barrels" table.
 	BarrelsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -788,6 +834,7 @@ var (
 	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
+		AuditLogsTable,
 		BarrelsTable,
 		BobbinsTable,
 		BobbinGradesTable,

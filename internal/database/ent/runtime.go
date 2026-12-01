@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/auditlog"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
@@ -26,6 +27,56 @@ import (
 // (default values, validators, hooks and policies) and stitches it
 // to their package variables.
 func init() {
+	auditlogFields := schema.AuditLog{}.Fields()
+	_ = auditlogFields
+	// auditlogDescOccurredAt is the schema descriptor for occurred_at field.
+	auditlogDescOccurredAt := auditlogFields[1].Descriptor()
+	// auditlog.DefaultOccurredAt holds the default value on creation for the occurred_at field.
+	auditlog.DefaultOccurredAt = auditlogDescOccurredAt.Default.(func() time.Time)
+	// auditlogDescActorUsername is the schema descriptor for actor_username field.
+	auditlogDescActorUsername := auditlogFields[3].Descriptor()
+	// auditlog.ActorUsernameValidator is a validator for the "actor_username" field. It is called by the builders before save.
+	auditlog.ActorUsernameValidator = auditlogDescActorUsername.Validators[0].(func(string) error)
+	// auditlogDescActorRole is the schema descriptor for actor_role field.
+	auditlogDescActorRole := auditlogFields[4].Descriptor()
+	// auditlog.ActorRoleValidator is a validator for the "actor_role" field. It is called by the builders before save.
+	auditlog.ActorRoleValidator = auditlogDescActorRole.Validators[0].(func(string) error)
+	// auditlogDescAction is the schema descriptor for action field.
+	auditlogDescAction := auditlogFields[5].Descriptor()
+	// auditlog.ActionValidator is a validator for the "action" field. It is called by the builders before save.
+	auditlog.ActionValidator = auditlogDescAction.Validators[0].(func(string) error)
+	// auditlogDescResourceType is the schema descriptor for resource_type field.
+	auditlogDescResourceType := auditlogFields[6].Descriptor()
+	// auditlog.ResourceTypeValidator is a validator for the "resource_type" field. It is called by the builders before save.
+	auditlog.ResourceTypeValidator = auditlogDescResourceType.Validators[0].(func(string) error)
+	// auditlogDescResourceID is the schema descriptor for resource_id field.
+	auditlogDescResourceID := auditlogFields[7].Descriptor()
+	// auditlog.ResourceIDValidator is a validator for the "resource_id" field. It is called by the builders before save.
+	auditlog.ResourceIDValidator = auditlogDescResourceID.Validators[0].(func(string) error)
+	// auditlogDescMethod is the schema descriptor for method field.
+	auditlogDescMethod := auditlogFields[8].Descriptor()
+	// auditlog.MethodValidator is a validator for the "method" field. It is called by the builders before save.
+	auditlog.MethodValidator = auditlogDescMethod.Validators[0].(func(string) error)
+	// auditlogDescRoute is the schema descriptor for route field.
+	auditlogDescRoute := auditlogFields[9].Descriptor()
+	// auditlog.RouteValidator is a validator for the "route" field. It is called by the builders before save.
+	auditlog.RouteValidator = auditlogDescRoute.Validators[0].(func(string) error)
+	// auditlogDescResult is the schema descriptor for result field.
+	auditlogDescResult := auditlogFields[11].Descriptor()
+	// auditlog.ResultValidator is a validator for the "result" field. It is called by the builders before save.
+	auditlog.ResultValidator = auditlogDescResult.Validators[0].(func(string) error)
+	// auditlogDescIP is the schema descriptor for ip field.
+	auditlogDescIP := auditlogFields[12].Descriptor()
+	// auditlog.IPValidator is a validator for the "ip" field. It is called by the builders before save.
+	auditlog.IPValidator = auditlogDescIP.Validators[0].(func(string) error)
+	// auditlogDescUserAgent is the schema descriptor for user_agent field.
+	auditlogDescUserAgent := auditlogFields[13].Descriptor()
+	// auditlog.UserAgentValidator is a validator for the "user_agent" field. It is called by the builders before save.
+	auditlog.UserAgentValidator = auditlogDescUserAgent.Validators[0].(func(string) error)
+	// auditlogDescID is the schema descriptor for id field.
+	auditlogDescID := auditlogFields[0].Descriptor()
+	// auditlog.DefaultID holds the default value on creation for the id field.
+	auditlog.DefaultID = auditlogDescID.Default.(func() uuid.UUID)
 	barrelFields := schema.Barrel{}.Fields()
 	_ = barrelFields
 	// barrelDescBarrelNumber is the schema descriptor for barrel_number field.

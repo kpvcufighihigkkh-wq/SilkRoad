@@ -20,7 +20,7 @@ type User struct {
 	ID uuid.UUID `json:"id,omitempty"`
 	// 用户名
 	Username string `json:"username,omitempty"`
-	// 密码哈希（bcrypt）
+	// 密码哈希（bcrypt；兼容旧 SHA-256，登录成功后惰性迁移）
 	PasswordHash string `json:"-"`
 	// 真实姓名
 	FullName string `json:"full_name,omitempty"`
