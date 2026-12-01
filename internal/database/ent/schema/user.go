@@ -30,11 +30,16 @@ func (User) Fields() []ent.Field {
 			MaxLen(50).
 			Comment("用户名"),
 
-		// 密码哈希
+		// 密码哈希（bcrypt，$2 前缀，由 service.hashPassword 生成）。
+		//
+		// 兼容迁移策略：升级前的存量数据是 64 位十六进制的 SHA-256。
+		// ValidateLogin 校验通过后会在旧值未被并发改动的前提下，把它就地
+		// 重写为 bcrypt —— 即「登录成功即升级」，不需要停机迁移，也不需要
+		// 让存量用户重置密码。新写入一律是 bcrypt（NFR-011）。
 		field.String("password_hash").
 			Sensitive().
 			NotEmpty().
-			Comment("密码哈希（bcrypt）"),
+			Comment("密码哈希（bcrypt；兼容旧 SHA-256，登录成功后惰性迁移）"),
 
 		// 真实姓名
 		field.String("full_name").

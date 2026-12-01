@@ -11,6 +11,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/spinningline"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
+	"github.com/yourusername/igh-silkroad/internal/service"
 
 	"entgo.io/ent/dialect"
 	_ "github.com/lib/pq"
@@ -85,28 +86,31 @@ func seedSpinningLines(ctx context.Context, client *ent.Client) error {
 func seedUsers(ctx context.Context, client *ent.Client) error {
 	log.Println("👤 Creating users...")
 
+	// 密码写明文，落库前统一由 UserService 做 bcrypt。
+	// 仓库里不再保存任何密码哈希常量：哈希算法只有 service 一处实现，
+	// 种子数据不会在升级时被漏改成旧算法。
 	users := []struct {
 		Username string
 		FullName string
 		Role     user.Role
-		Password string // SHA256 hash
+		Password string // 明文，仅用于初始化
 	}{
-		{"admin", "系统管理员", user.RoleAdmin, "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9"},     // admin123
-		{"operator1", "操作员1", user.RoleOperator, "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"},     // password
-		{"inspector1", "质检员1", user.RoleInspector, "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"}, // password
-		{"viewer1", "查看员1", user.RoleViewer, "5e884898da28047151d0e56f8dc6292773603d0d6aabbdd62a11ef721d1542d8"},        // password
+		{"admin", "系统管理员", user.RoleAdmin, "admin123"},
+		{"operator1", "操作员1", user.RoleOperator, "password"},
+		{"inspector1", "质检员1", user.RoleInspector, "password"},
+		{"viewer1", "查看员1", user.RoleViewer, "password"},
 	}
 
+	svc := service.NewUserService(client)
 	for _, u := range users {
-		_, err := client.User.Create().
-			SetUsername(u.Username).
-			SetPasswordHash(u.Password).
-			SetFullName(u.FullName).
-			SetRole(u.Role).
-			SetIsActive(true).
-			Save(ctx)
-
-		if err != nil {
+		// 走 CreateUser 而不是直接 client.User.Create：角色校验、bcrypt 哈希、
+		// 用户名唯一性都收敛在同一条代码路径上，与边端 bootstrap 保持一致。
+		if _, err := svc.CreateUser(ctx, "admin", &service.CreateUserRequest{
+			Username: u.Username,
+			Password: u.Password,
+			RealName: u.FullName,
+			Role:     string(u.Role),
+		}); err != nil {
 			return err
 		}
 		log.Printf("  ✓ Created user: %s (%s)", u.Username, u.Role)

@@ -2,6 +2,10 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -381,5 +385,199 @@ func TestUserService_ResetPassword_RejectsUnknownUser(t *testing.T) {
 
 	if err := svc.ResetPassword(context.Background(), uuid.NewString(), "admin", "whatever1"); err == nil {
 		t.Fatal("want error：用户不存在")
+	}
+}
+
+// NFR-011：新建账号落库的密码哈希必须是 bcrypt（$2 前缀），
+// 不能再是可直接比对、无盐的 SHA-256 十六进制串。
+func TestUserService_CreateUser_StoresBcryptHash(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewUserService(client)
+	mustCreateUser(t, svc, "admin", "u-bcrypt", "viewer")
+
+	u, err := svc.GetUserByUsername(context.Background(), "u-bcrypt")
+	if err != nil {
+		t.Fatalf("GetUserByUsername failed: %v", err)
+	}
+	if !strings.HasPrefix(u.PasswordHash, "$2") {
+		t.Errorf("password_hash = %q, want $2 前缀（bcrypt）", u.PasswordHash)
+	}
+}
+
+// bcrypt 自带随机盐：同一密码两次落库必须不同。
+// 相同则说明仍在用确定性哈希，盐没生效，彩虹表可直接命中。
+func TestUserService_CreateUser_BcryptSaltsHashes(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewUserService(client)
+	ctx := context.Background()
+
+	// mustCreateUser 固定使用密码 secret123，这里两个账号同密码。
+	mustCreateUser(t, svc, "admin", "u-salt-a", "viewer")
+	mustCreateUser(t, svc, "admin", "u-salt-b", "viewer")
+
+	a, err := svc.GetUserByUsername(ctx, "u-salt-a")
+	if err != nil {
+		t.Fatalf("GetUserByUsername(u-salt-a) failed: %v", err)
+	}
+	b, err := svc.GetUserByUsername(ctx, "u-salt-b")
+	if err != nil {
+		t.Fatalf("GetUserByUsername(u-salt-b) failed: %v", err)
+	}
+
+	if a.PasswordHash == b.PasswordHash {
+		t.Errorf("同一密码两次哈希相同（%q），bcrypt 盐没有生效", a.PasswordHash)
+	}
+}
+
+// 错误密码必须被拒绝，返回 ErrInvalidPassword。
+func TestUserService_ValidateLogin_WrongPasswordRejected(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewUserService(client)
+	ctx := context.Background()
+
+	mustCreateUser(t, svc, "admin", "u-login", "viewer")
+
+	if _, err := svc.ValidateLogin(ctx, "u-login", "wrong-password"); !errors.Is(err, service.ErrInvalidPassword) {
+		t.Errorf("错误密码登录返回 %v, want ErrInvalidPassword", err)
+	}
+	if _, err := svc.ValidateLogin(ctx, "u-login", "secret123"); err != nil {
+		t.Errorf("正确密码登录失败: %v", err)
+	}
+}
+
+// NFR-011 惰性迁移：存量 64 位十六进制 SHA-256 哈希仍能登录，
+// 且登录成功后库中该值被就地替换为 bcrypt，用户无需重置密码。
+func TestUserService_ValidateLogin_MigratesLegacySHA256(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewUserService(client)
+
+	const password = "legacy-pass-1"
+	sum := sha256.Sum256([]byte(password))
+	legacyHash := hex.EncodeToString(sum[:])
+
+	// 直接按旧格式落库，模拟升级前的存量数据（建号路径已经不会产出这种值）。
+	if _, err := client.User.Create().
+		SetUsername("legacy-user").
+		SetPasswordHash(legacyHash).
+		SetFullName("存量用户").
+		Save(ctx); err != nil {
+		t.Fatalf("插入旧哈希用户失败: %v", err)
+	}
+
+	if _, err := svc.ValidateLogin(ctx, "legacy-user", password); err != nil {
+		t.Fatalf("旧 SHA-256 用户无法登录: %v", err)
+	}
+
+	reloaded, err := svc.GetUserByUsername(ctx, "legacy-user")
+	if err != nil {
+		t.Fatalf("GetUserByUsername failed: %v", err)
+	}
+	if reloaded.PasswordHash == legacyHash {
+		t.Fatal("登录成功后旧 SHA-256 哈希未被替换，惰性迁移没有生效")
+	}
+	if !strings.HasPrefix(reloaded.PasswordHash, "$2") {
+		t.Errorf("迁移后 password_hash = %q, want $2 前缀（bcrypt）", reloaded.PasswordHash)
+	}
+
+	// 二次登录走 bcrypt 分支，迁移后的哈希必须仍然可用。
+	if _, err := svc.ValidateLogin(ctx, "legacy-user", password); err != nil {
+		t.Errorf("迁移后再次登录失败: %v", err)
+	}
+}
+
+// 旧哈希 + 错误密码：必须拒绝，且不得把错误密码写进库。
+func TestUserService_ValidateLogin_LegacyWrongPasswordNotMigrated(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewUserService(client)
+
+	sum := sha256.Sum256([]byte("legacy-pass-1"))
+	legacyHash := hex.EncodeToString(sum[:])
+
+	if _, err := client.User.Create().
+		SetUsername("legacy-bad").
+		SetPasswordHash(legacyHash).
+		SetFullName("存量用户").
+		Save(ctx); err != nil {
+		t.Fatalf("插入旧哈希用户失败: %v", err)
+	}
+
+	if _, err := svc.ValidateLogin(ctx, "legacy-bad", "wrong-password"); !errors.Is(err, service.ErrInvalidPassword) {
+		t.Errorf("旧哈希用户用错误密码登录返回 %v, want ErrInvalidPassword", err)
+	}
+
+	reloaded, err := svc.GetUserByUsername(ctx, "legacy-bad")
+	if err != nil {
+		t.Fatalf("GetUserByUsername failed: %v", err)
+	}
+	if reloaded.PasswordHash != legacyHash {
+		t.Errorf("校验失败却改动了哈希: %q, want %q", reloaded.PasswordHash, legacyHash)
+	}
+}
+
+// 改密码同样兼容旧哈希：旧密码按 SHA-256 验过，新哈希必须是 bcrypt。
+func TestUserService_ChangePassword_AcceptsLegacyOldPassword(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewUserService(client)
+
+	const oldPassword = "legacy-pass-1"
+	sum := sha256.Sum256([]byte(oldPassword))
+	legacyHash := hex.EncodeToString(sum[:])
+
+	u, err := client.User.Create().
+		SetUsername("legacy-change").
+		SetPasswordHash(legacyHash).
+		SetFullName("存量用户").
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("插入旧哈希用户失败: %v", err)
+	}
+
+	if err := svc.ChangePassword(ctx, u.ID.String(), &service.ChangePasswordRequest{
+		OldPassword: oldPassword,
+		NewPassword: "new-pass-1",
+	}); err != nil {
+		t.Fatalf("旧哈希账号改密码失败: %v", err)
+	}
+
+	reloaded, err := svc.GetUserByUsername(ctx, "legacy-change")
+	if err != nil {
+		t.Fatalf("GetUserByUsername failed: %v", err)
+	}
+	if !strings.HasPrefix(reloaded.PasswordHash, "$2") {
+		t.Errorf("改密码后 password_hash = %q, want $2 前缀（bcrypt）", reloaded.PasswordHash)
+	}
+	if _, err := svc.ValidateLogin(ctx, "legacy-change", "new-pass-1"); err != nil {
+		t.Errorf("新密码登录失败: %v", err)
+	}
+	if _, err := svc.ValidateLogin(ctx, "legacy-change", oldPassword); err == nil {
+		t.Error("旧密码仍然可登录：改密码没有生效")
+	}
+}
+
+// bcrypt 只处理前 72 字节：超长密码必须明确报错，不能静默截断 ——
+// 否则「前 72 字节相同的两个密码」会互相能登录。
+func TestUserService_CreateUser_RejectsPasswordOverBcryptLimit(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewUserService(client)
+
+	_, err := svc.CreateUser(context.Background(), "admin", &service.CreateUserRequest{
+		Username: "u-long-pwd",
+		Password: strings.Repeat("a", 73),
+		RealName: "测试",
+		Role:     "viewer",
+	})
+	if err == nil {
+		t.Fatal("73 字节密码被接受，bcrypt 会静默截断")
+	}
+
+	n, err := client.User.Query().Count(context.Background())
+	if err != nil {
+		t.Fatalf("统计用户失败: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("失败路径写入了 %d 个账号", n)
 	}
 }

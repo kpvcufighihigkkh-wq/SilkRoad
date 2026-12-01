@@ -3,9 +3,13 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"strings"
 
 	"github.com/google/uuid"
+	"golang.org/x/crypto/bcrypt"
+
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 )
@@ -118,7 +122,13 @@ func (s *UserService) CreateUser(ctx context.Context, callerRole string, req *Cr
 	}
 
 	// 加密密码
-	passwordHash := hashPassword(req.Password)
+	//
+	// bcrypt 是慢哈希且自带随机盐；GenerateFromPassword 失败时不要带着空哈希
+	// 继续建号，否则会落一个谁都登录不了的账号。
+	passwordHash, err := hashPassword(req.Password)
+	if err != nil {
+		return nil, err
+	}
 
 	builder := s.client.User.Create().
 		SetUsername(req.Username).
@@ -256,7 +266,10 @@ func (s *UserService) ChangePassword(ctx context.Context, id string, req *Change
 	}
 
 	// 更新密码
-	newPasswordHash := hashPassword(req.NewPassword)
+	newPasswordHash, err := hashPassword(req.NewPassword)
+	if err != nil {
+		return err
+	}
 	return s.client.User.UpdateOneID(userID).
 		SetPasswordHash(newPasswordHash).
 		Exec(ctx)
@@ -291,8 +304,13 @@ func (s *UserService) ResetPassword(ctx context.Context, id, callerRole, newPass
 		return ErrUserNotFound
 	}
 
+	newHash, err := hashPassword(newPassword)
+	if err != nil {
+		return err
+	}
+
 	return s.client.User.UpdateOneID(userID).
-		SetPasswordHash(hashPassword(newPassword)).
+		SetPasswordHash(newHash).
 		Exec(ctx)
 }
 
@@ -321,7 +339,35 @@ func (s *UserService) ValidateLogin(ctx context.Context, username, password stri
 		return nil, ErrInvalidPassword
 	}
 
+	// 惰性迁移：存量账号还是 64 位 SHA-256 时，借这次「已知明文密码」的
+	// 成功登录就地换成 bcrypt。放在登录成功之后，是为了让存量用户无感升级，
+	// 不必全员重置密码；失败密码绝不能触发重写。
+	if isLegacySHA256Hash(u.PasswordHash) {
+		s.migrateLegacyPasswordHash(ctx, u, password)
+	}
+
 	return u, nil
+}
+
+// migrateLegacyPasswordHash 把登录成功的旧 SHA-256 哈希就地升级为 bcrypt。
+//
+// 更新条件里带上旧哈希值：并发登录、或管理员刚好重置了密码时，不会把
+// 别人刚写入的新哈希覆盖回旧算法。
+//
+// 升级失败不影响本次登录 —— 密码刚刚已经验证通过，让正确密码因为一次
+// 写库失败而无法登录是本末倒置；下次登录会重试迁移。
+// 超过 72 字节的旧密码无法生成 bcrypt（GenerateFromPassword 会拒绝），
+// 这类账号保持旧哈希继续可用，避免升级把存量用户锁死。
+func (s *UserService) migrateLegacyPasswordHash(ctx context.Context, u *ent.User, password string) {
+	newHash, err := hashPassword(password)
+	if err != nil {
+		return
+	}
+
+	_ = s.client.User.Update().
+		Where(user.ID(u.ID), user.PasswordHashEQ(u.PasswordHash)).
+		SetPasswordHash(newHash).
+		Exec(ctx)
 }
 
 // toUserResponse 转换为响应格式
@@ -347,15 +393,53 @@ func (s *UserService) toUserResponse(u *ent.User) *UserResponse {
 	return resp
 }
 
-// hashPassword 哈希密码
-func hashPassword(password string) string {
-	hash := sha256.Sum256([]byte(password))
-	return hex.EncodeToString(hash[:])
+// hashPassword 用 bcrypt 生成密码哈希。
+//
+// 取代原来的 SHA-256：SHA-256 是无盐快哈希，同一密码永远得到同一个值，
+// 库一旦泄露可直接用彩虹表还原弱口令；bcrypt 带随机盐且可调工作因子，
+// 暴力枚举成本高得多（SRS §8.2 NFR-011）。
+func hashPassword(password string) (string, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		// 唯一可预期的是密码超过 bcrypt 的 72 字节上限。此时不能截断后
+		// 继续建号：截断会让「前 72 字节相同的两个密码」互相能登录。
+		return "", &ServiceError{Code: 10001, Message: "密码过长（bcrypt 最多支持 72 字节）"}
+	}
+	return string(hash), nil
 }
 
-// verifyPassword 验证密码
-func verifyPassword(password, hash string) bool {
-	return hashPassword(password) == hash
+// verifyPassword 校验密码，同时兼容存量 SHA-256 哈希。
+//
+// 按存储值的前缀分流而不是先尝试一遍旧算法：bcrypt 哈希不值得白算一次
+// SHA-256，未知格式也必须拒绝而不是猜测。
+func verifyPassword(password, storedHash string) bool {
+	if strings.HasPrefix(storedHash, "$2") {
+		return bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(password)) == nil
+	}
+	return verifyLegacySHA256(password, storedHash)
+}
+
+// verifyLegacySHA256 校验升级前的 SHA-256 十六进制哈希。
+//
+// 仅用于存量数据登录过渡，新写入的哈希一律是 bcrypt。
+func verifyLegacySHA256(password, storedHash string) bool {
+	if !isLegacySHA256Hash(storedHash) {
+		return false
+	}
+	sum := sha256.Sum256([]byte(password))
+	want := hex.EncodeToString(sum[:])
+	// 与旧实现逐字比较不同，这里用常量时间比较，避免按响应时间逐字节试探。
+	// isLegacySHA256Hash 已保证长度为 64，ConstantTimeCompare 不会因长度不同短路。
+	return subtle.ConstantTimeCompare([]byte(want), []byte(strings.ToLower(storedHash))) == 1
+}
+
+// isLegacySHA256Hash 判断是否为旧格式：64 位十六进制（SHA-256 的 32 字节）。
+func isLegacySHA256Hash(hash string) bool {
+	if len(hash) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(hash)
+	return err == nil
 }
 
 // 错误定义
