@@ -32,20 +32,31 @@ type CenterServer struct {
 	dataProvider  *center.BaseDataProvider
 	userService   *service.UserService
 	edgeService   *service.EdgeService
+	auditService  *service.AuditService
 }
 
-// applyTrustedProxies 配置 Gin 的可信代理。
+// applyTrustedProxies 用环境变量配置 Gin 的可信代理。
 //
 // 必须只信任反向代理那一层：全信任（默认的 0.0.0.0/0）会让攻击者用
 // X-Forwarded-For 冒充任意 IP；设为 nil 则会让 ClientIP() 恒返回代理自身的
 // IP，使基于 IP 的设备识别失效。两种情况都会破坏上传接口的鉴权。
+//
+// 配置外部化后 main 会把 YAML/env 合成好的值通过 WithTrustedProxies 传入；
+// 本函数保留「直接读环境变量」的路径，供未注入配置的调用方（测试）使用。
 func applyTrustedProxies(router *gin.Engine) error {
+	return applyTrustedProxiesValue(router, trustedProxiesFromEnv())
+}
+
+func trustedProxiesFromEnv() string {
 	raw := os.Getenv("TRUSTED_PROXIES")
 	if raw == "" {
 		// 未配置时不信任任何代理，只信本机回环
 		raw = "127.0.0.1/32,::1/128"
 	}
+	return raw
+}
 
+func applyTrustedProxiesValue(router *gin.Engine, raw string) error {
 	proxies := make([]string, 0, 4)
 	for _, p := range strings.Split(raw, ",") {
 		if p = strings.TrimSpace(p); p != "" {
@@ -80,14 +91,48 @@ func edgeTokenTTLFromEnv() time.Duration {
 	}
 }
 
+// CenterOption 向 NewCenterServer 注入配置外部化后的值。
+// 零值（未注入）时沿用原有的「读环境变量 + 内置默认值」行为，现有调用方无需改动。
+type CenterOption func(*centerOptions)
+
+type centerOptions struct {
+	trustedProxies string
+	edgeTokenTTL   time.Duration
+	uiDir          string
+}
+
+// WithTrustedProxies 注入可信代理列表（逗号分隔的 CIDR/IP）。
+func WithTrustedProxies(raw string) CenterOption {
+	return func(o *centerOptions) { o.trustedProxies = raw }
+}
+
+// WithEdgeTokenTTL 注入设备凭证有效期。
+func WithEdgeTokenTTL(ttl time.Duration) CenterOption {
+	return func(o *centerOptions) { o.edgeTokenTTL = ttl }
+}
+
+// WithUIDir 注入前端产物目录。
+func WithUIDir(dir string) CenterOption {
+	return func(o *centerOptions) { o.uiDir = dir }
+}
+
 // NewCenterServer 创建中心端服务器
-func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServer {
+func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...CenterOption) *CenterServer {
+	var o centerOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+
 	// 设置Gin模式
 	gin.SetMode(gin.ReleaseMode)
 
 	router := gin.New()
 
-	if err := applyTrustedProxies(router); err != nil {
+	if o.trustedProxies != "" {
+		if err := applyTrustedProxiesValue(router, o.trustedProxies); err != nil {
+			log.Fatalf("设置可信代理失败: %v", err)
+		}
+	} else if err := applyTrustedProxies(router); err != nil {
 		log.Fatalf("设置可信代理失败: %v", err)
 	}
 
@@ -143,12 +188,19 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServ
 		c.JSON(status, api.Success(body))
 	})
 
+	// 设备凭证有效期：优先用注入值（来自 YAML/env 合成后的配置），
+	// 未注入时保持原有的环境变量解析。
+	edgeTokenTTL := o.edgeTokenTTL
+	if edgeTokenTTL <= 0 {
+		edgeTokenTTL = edgeTokenTTLFromEnv()
+	}
+
 	// JWT认证器
 	jwtAuth := middleware.NewJWTAuth(&middleware.JWTConfig{
 		SecretKey:          jwtSecret,
 		ExpireDuration:     2 * time.Hour,
 		RefreshDuration:    24 * time.Hour,
-		EdgeExpireDuration: edgeTokenTTLFromEnv(),
+		EdgeExpireDuration: edgeTokenTTL,
 	})
 
 	// 同步处理器
@@ -161,6 +213,9 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServ
 	// 边端设备服务：管理路由与上传鉴权共用同一实例
 	edgeService := service.NewEdgeService(client)
 
+	// 操作审计：写操作与登录的留痕。挂载见 registerRoutes。
+	auditService := service.NewAuditService(client)
+
 	s := &CenterServer{
 		router:        router,
 		client:        client,
@@ -169,6 +224,7 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServ
 		dataProvider:  dataProvider,
 		userService:   userService,
 		edgeService:   edgeService,
+		auditService:  auditService,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -180,7 +236,12 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int) *CenterServ
 
 	// 托管管理后台前端：一个端口同时提供 API 与页面，现场不需要另装 Node。
 	// 产物缺失时只告警，纯 API 部署不受影响。
-	serveUI(router, uiDirFromEnv())
+	// 目录优先用注入值（配置外部化），未注入时回退 UI_DIR 环境变量。
+	uiDir := o.uiDir
+	if uiDir == "" {
+		uiDir = uiDirFromEnv()
+	}
+	serveUI(router, uiDir)
 
 	return s
 }
@@ -207,6 +268,10 @@ func (s *CenterServer) registerRoutes() {
 	// 不经过本组，因此仍可被设备凭证访问。
 	authorized := v1.Group("")
 	authorized.Use(s.jwtMiddleware())
+	// 审计必须挂在身份守卫**之前**：设备凭证越权、停用账号、角色不足三类
+	// 拒绝都发生在后续中间件里，挂在它们之后就只剩成功记录。位置在
+	// jwtMiddleware 之后，因此拒绝记录的 actor 仍来自已验签的 claims。
+	authorized.Use(s.auditWrites())
 	authorized.Use(requireUserPrincipal())
 	// 用数据库刷新身份：token 内的角色与激活状态是签发时的快照，
 	// 停用账号或降级角色必须立即生效，而不是等 token 过期（默认 2 小时）。
@@ -363,6 +428,17 @@ func (s *CenterServer) registerRoutes() {
 			edgesAdmin.GET("/:code", edgeAdminHandler.GetEdge)
 			edgesAdmin.POST("/:code/token", edgeAdminHandler.IssueToken)
 		}
+
+		// 操作审计（仅管理员，只读）
+		//
+		// 不提供 POST/PUT/DELETE：审计只追加，任何修改接口都会让「日志可信」
+		// 这一前提失效。保留期清理走后台任务，不暴露为 HTTP 入口。
+		// 查询本身不产生审计记录（auditWrites 只处理写方法）。
+		auditLogHandler := centerv1.NewAuditLogHandler(s.auditService)
+		auditLogs := authorized.Group("/audit-logs", requireRole("admin"))
+		{
+			auditLogs.GET("", auditLogHandler.ListAuditLogs)
+		}
 	}
 
 	// 边端数据同步路由（需要Edge Token）
@@ -426,6 +502,10 @@ func requireUserPrincipal() gin.HandlerFunc {
 }
 
 // handleLogin 登录处理
+//
+// 登录是唯一不经过 auditWrites 的写操作：它在公开组、没有 claims。
+// 因此成功与失败都在这里显式留痕，失败记录清洗后的用户名与原因码；
+// 密码只参与校验，**从不**传给 recordLoginAudit。
 func (s *CenterServer) handleLogin(c *gin.Context) {
 	var req struct {
 		Username string `json:"username" binding:"required"`
@@ -433,6 +513,8 @@ func (s *CenterServer) handleLogin(c *gin.Context) {
 	}
 
 	if err := c.ShouldBindJSON(&req); err != nil {
+		// req.Username 可能已部分填充；recordLoginAudit 会清洗并截断。
+		s.recordLoginAudit(c, req.Username, "", "", "malformed", http.StatusBadRequest)
 		c.JSON(http.StatusBadRequest, api.Error(api.CodeParamError, "参数错误"))
 		return
 	}
@@ -440,6 +522,18 @@ func (s *CenterServer) handleLogin(c *gin.Context) {
 	// 使用UserService验证登录
 	user, err := s.userService.ValidateLogin(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
+		// 原因码只区分可行动的三类：凭证错误、账号停用、其余（库/内部）故障。
+		// 用户名不存在与密码错误合并为 bad_credentials —— 分开记录等于把
+		// 「哪些用户名存在」写进审计表，反而扩大了账号枚举面。
+		reason := "db_error"
+		switch err {
+		case service.ErrUserNotFound, service.ErrInvalidPassword:
+			reason = "bad_credentials"
+		case service.ErrUserInactive:
+			reason = "inactive"
+		}
+		s.recordLoginAudit(c, req.Username, "", "", reason, http.StatusUnauthorized)
+
 		if svcErr, ok := err.(*service.ServiceError); ok {
 			c.JSON(http.StatusUnauthorized, api.Error(svcErr.Code, svcErr.Message))
 			return
@@ -451,9 +545,12 @@ func (s *CenterServer) handleLogin(c *gin.Context) {
 	// 生成JWT token
 	token, err := s.jwtAuth.GenerateToken(user.ID.String(), user.Username, []string{string(user.Role)})
 	if err != nil {
+		s.recordLoginAudit(c, user.Username, "", "", "internal", http.StatusInternalServerError)
 		c.JSON(http.StatusInternalServerError, api.Error(api.CodeInternalError, "生成token失败"))
 		return
 	}
+
+	s.recordLoginAudit(c, user.Username, user.ID.String(), string(user.Role), "", http.StatusOK)
 
 	c.JSON(http.StatusOK, api.Success(gin.H{
 		"token": token,

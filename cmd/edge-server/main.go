@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
 	"github.com/yourusername/igh-silkroad/internal/server"
@@ -21,74 +22,44 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// defaultSyncInterval SYNC_INTERVAL 未配置或取值非法时的兜底间隔
-const defaultSyncInterval = 5 * time.Minute
+// configFlag 是 -config 参数：YAML 配置文件路径。
+// 优先级高于 CONFIG_FILE 环境变量；两者都为空时纯环境变量启动。
+var configFlag = flag.String("config", "", "YAML 配置文件路径（未指定时读取 CONFIG_FILE 环境变量）")
 
-// parseSyncInterval 解析 SYNC_INTERVAL，任何非法取值都回退到默认值。
-//
-// 必须同时校验解析错误与取值本身：time.ParseDuration("0")、"0s"、"-5m"
-// 都返回 err == nil，但把非正值交给 time.NewTicker 会在调度 goroutine 内
-// panic（"non-positive interval for NewTicker"）并终止进程。
-func parseSyncInterval(raw string) time.Duration {
-	if raw == "" {
-		return defaultSyncInterval
-	}
-
-	interval, err := time.ParseDuration(raw)
-	switch {
-	case err != nil:
-		log.Printf("⚠️  SYNC_INTERVAL 解析失败 (%v)，回退到 %s", err, defaultSyncInterval)
-		return defaultSyncInterval
-	case interval <= 0:
-		log.Printf("⚠️  SYNC_INTERVAL 必须为正数 (得到 %s)，回退到 %s", interval, defaultSyncInterval)
-		return defaultSyncInterval
-	default:
-		return interval
-	}
+// loadConfig 抽出启动配置装配，便于在测试中验证 -config/CONFIG_FILE 的优先级。
+func loadConfig(flagValue string) (*config.Config, error) {
+	return config.LoadFromFlag(flagValue, config.RoleEdge)
 }
 
 func main() {
 	log.Println("🚀 Starting IGH Edge Server...")
+	flag.Parse()
 
-	// 获取配置
-	edgeID := os.Getenv("EDGE_ID")
-	if edgeID == "" {
-		edgeID = "edge-001" // 默认边端ID
+	cfg, err := loadConfig(*configFlag)
+	if err != nil {
+		// 配置非法必须启动即退出：带病运行会绑定端口并对外提供半残服务。
+		log.Fatalf("❌ 配置加载失败: %v", err)
 	}
+	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
+	log.Printf("🔧 配置来源: %s", cfg.Source)
 
-	dbPath := os.Getenv("DATABASE_PATH")
-	if dbPath == "" {
-		dbPath = "./edge.db" // 默认SQLite路径
-	}
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8081" // 默认端口
-	}
+	edgeID := cfg.EdgeID
+	dbPath := cfg.DatabasePath
+	port := cfg.Port
 
 	// 与 Center 对齐：非开发环境不得使用默认密钥。边端 token 是工位写接口
 	// 的唯一凭证，默认密钥是公开的——沿用等于允许任何人伪造任意本地用户的
 	// token 绕过登录（requireEdgeActiveUser 只校验用户存在且启用）。默认值
 	// 不是「方便本地启动」，而是「生产上必然出错」，故直接拒启
-	// （空 ENV 视同 development，与 Center 的 getEnv 语义一致）。
-	const defaultJWTSecret = "edge-secret-key-change-in-production"
-	jwtSecret := os.Getenv("JWT_SECRET")
-	if jwtSecret == "" {
-		jwtSecret = defaultJWTSecret
-	}
-	env := os.Getenv("ENV")
-	if env == "" {
-		env = "development"
-	}
-	if env != "development" && jwtSecret == defaultJWTSecret {
+	// （空 ENV 视同 development，与 Center 语义一致）。
+	jwtSecret := cfg.JWTSecret
+	env := cfg.Env
+	if env != "development" && jwtSecret == config.DefaultEdgeJWTSecret {
 		log.Fatalf("❌ 生产环境必须设置 JWT_SECRET（当前为默认值）。" +
 			"边端 token 是工位写接口的唯一凭证，默认密钥可被用来伪造任意用户身份")
 	}
 
-	centerURL := os.Getenv("CENTER_URL")
-	if centerURL == "" {
-		centerURL = "http://localhost:8201" // 默认中心端地址（V6 固定 8201）
-	}
+	centerURL := cfg.CenterURL
 
 	// 访问 Center 上传端点的设备凭证。
 	//
@@ -97,14 +68,15 @@ func main() {
 	// 后所有 pending 记录都会被标记为 failed，且本仓库没有任何回收路径 ——
 	// 那是不可恢复的数据丢失，比启动失败严重得多。
 	// 这与本文件对其它致命配置的处理一致（如 sqlite 打开失败）。
-	centerToken := os.Getenv("CENTER_TOKEN")
+	centerToken := cfg.CenterToken
 	if centerToken == "" {
 		log.Fatal("❌ CENTER_TOKEN 未配置：无法向 Center 上传。" +
 			"请先用 POST /v1/edges/:code/token 获取凭证后再启动")
 	}
 
-	// 兜底重试间隔，实时上传由业务操作触发
-	syncInterval := parseSyncInterval(os.Getenv("SYNC_INTERVAL"))
+	// 兜底重试间隔，实时上传由业务操作触发。
+	// 非正/无法解析的取值已在 config.Load 中被拒绝，不会走到 time.NewTicker 的 panic。
+	syncInterval := cfg.SyncInterval
 
 	// 连接SQLite数据库
 	db, err := sql.Open("sqlite", dbPath)
@@ -141,9 +113,9 @@ func main() {
 	// 密码来源仅两处：EDGE_ADMIN_PASSWORD，或 service 用 crypto/rand 生成；
 	// 仓库里没有任何写死的边端默认密码。
 	bootstrap, err := service.EnsureBootstrapAdmin(ctx, client, service.BootstrapAdminConfig{
-		Username: os.Getenv("EDGE_ADMIN_USERNAME"),
-		Password: os.Getenv("EDGE_ADMIN_PASSWORD"),
-		Disabled: os.Getenv("EDGE_BOOTSTRAP_DISABLE") == "1",
+		Username: cfg.EdgeAdminUsername,
+		Password: cfg.EdgeAdminPassword,
+		Disabled: cfg.EdgeBootstrapDisable,
 	})
 	if err != nil {
 		// 配置错误或建号失败都应启动即退出：静默继续会让现场面对一个
@@ -166,10 +138,7 @@ func main() {
 	}
 
 	// 创建Edge服务器
-	portInt := 8081
-	fmt.Sscanf(port, "%d", &portInt)
-
-	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, portInt)
+	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, port)
 
 	// 同步调度器（网络故障后的兜底重试）
 	syncCtx, syncCancel := context.WithCancel(context.Background())
@@ -181,9 +150,9 @@ func main() {
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)
 	log.Printf("🔄 兜底同步间隔: %s", syncInterval)
 	log.Println("📖 API endpoints:")
-	log.Printf("   - Health: http://localhost:%s/health", port)
-	log.Printf("   - Doffing: POST http://localhost:%s/v1/doffing", port)
-	log.Printf("   - Bobbins: http://localhost:%s/v1/bobbins", port)
+	log.Printf("   - Health: http://localhost:%d/health", port)
+	log.Printf("   - Doffing: POST http://localhost:%d/v1/doffing", port)
+	log.Printf("   - Bobbins: http://localhost:%d/v1/bobbins", port)
 
 	// 启动服务器
 	go func() {

@@ -100,12 +100,12 @@ func TestV6PortDocsAndDeployExamplesAlign(t *testing.T) {
 	})
 
 	t.Run("代码默认端口未被文档调整顺带修改", func(t *testing.T) {
-		center := read(t, "cmd/center-server/main.go")
-		mustContain(t, "cmd/center-server/main.go", center, "port := 8201")
-
-		edge := read(t, "cmd/edge-server/main.go")
-		mustContain(t, "cmd/edge-server/main.go", edge, `port = "8081"`)
-		mustContain(t, "cmd/edge-server/main.go", edge, `"http://localhost:8201"`)
+		// 默认值已集中到 internal/config（NFR-042 配置外部化），
+		// 这里钉住「文档 == 配置包里的唯一来源」，不再分别检查两个 main。
+		cfg := read(t, "internal/config/config.go")
+		mustContain(t, "internal/config/config.go", cfg, "defaultCenterPort        = 8201")
+		mustContain(t, "internal/config/config.go", cfg, "defaultEdgePort          = 8081")
+		mustContain(t, "internal/config/config.go", cfg, `defaultEdgeCenterURL     = "http://localhost:8201"`)
 	})
 }
 

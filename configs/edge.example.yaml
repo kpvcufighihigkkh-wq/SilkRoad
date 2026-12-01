@@ -1,0 +1,46 @@
+# IGH 边端配置示例（NFR-042 配置外部化）
+#
+# 用法：
+#   edge-server -config configs/edge.yaml
+#   CONFIG_FILE=configs/edge.yaml edge-server
+#
+# 优先级：环境变量 > 本文件 > 内置默认值。
+# 同名环境变量只要非空就覆盖本文件的值；环境变量为空视同未设置。
+# 未提供 -config / CONFIG_FILE 时完全走环境变量，行为与引入本文件之前一致。
+#
+# 本文件仅演示可配置项与默认值，不是生产配置：
+# 生产必须替换 JWT_SECRET，CENTER_TOKEN 必须换成实际签发的设备凭证。
+
+# 运行环境。除 development 外的取值一律按生产处理（默认密钥会拒绝启动）。
+ENV: development
+
+# 监听端口。V6 本机约定 8081；现场按需调整，避免与其它服务冲突。
+PORT: 8081
+
+# 边端用户 JWT 签名密钥。生产环境必须显式设置。
+JWT_SECRET: edge-secret-key-change-in-production
+
+# 边端设备编号，上传数据时用于标识来源。
+EDGE_ID: edge-001
+
+# SQLite 数据库文件路径（边端不连 PostgreSQL）。
+DATABASE_PATH: ./edge.db
+
+# 中心端地址。
+CENTER_URL: http://localhost:8201
+
+# 访问中心端上传接口的设备凭证。
+# 上线前必须通过 POST /v1/edges/:code/token 获取并填入；留空时边端拒绝启动。
+CENTER_TOKEN: ""
+
+# 兜底同步间隔（Go 时长格式），必须为正数。默认 5 分钟。
+SYNC_INTERVAL: "5m"
+
+# 首次启动时创建的本地管理员账号。密码留空则由系统随机生成（只显示一次），
+# 生产建议显式设置后立即修改。
+EDGE_ADMIN_USERNAME: ""
+
+EDGE_ADMIN_PASSWORD: ""
+
+# 置 1（或 true）禁用自动建号。仅当本地已预置账号时才应开启。
+EDGE_BOOTSTRAP_DISABLE: false

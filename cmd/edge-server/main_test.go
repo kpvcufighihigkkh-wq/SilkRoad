@@ -1,42 +1,89 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
 
-// SYNC_INTERVAL 的非法取值必须回退到默认值。
-//
-// "0"、"0s"、"-5m" 都能通过 time.ParseDuration（err == nil），
-// 但非正值传给 time.NewTicker 会在调度 goroutine 内 panic
-// （"non-positive interval for NewTicker"）并终止进程 ——
-// 而 SYNC_INTERVAL=0 是运维读作「关掉它」的合理解释。
-func TestParseSyncInterval(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		want time.Duration
-	}{
-		{"未配置", "", defaultSyncInterval},
-		{"合法值", "30s", 30 * time.Second},
-		{"合法值-分钟", "2m", 2 * time.Minute},
-		{"零", "0", defaultSyncInterval},
-		{"零秒", "0s", defaultSyncInterval},
-		{"负数", "-5m", defaultSyncInterval},
-		{"无法解析", "abc", defaultSyncInterval},
-		{"纯数字无单位", "5", defaultSyncInterval},
-	}
+// configEnvKeys 与 internal/config 的 16 个环境变量键一致。
+// 测试必须全部清空，否则宿主机残留的配置会让「默认值」断言失真。
+var configEnvKeys = []string{
+	"ENV", "PORT", "JWT_SECRET", "DATABASE_URL", "DATABASE_PATH",
+	"AUTO_MIGRATE", "TRUSTED_PROXIES", "EDGE_TOKEN_TTL", "UI_DIR",
+	"EDGE_ID", "CENTER_URL", "CENTER_TOKEN", "SYNC_INTERVAL",
+	"EDGE_ADMIN_USERNAME", "EDGE_ADMIN_PASSWORD", "EDGE_BOOTSTRAP_DISABLE",
+}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := parseSyncInterval(tc.raw)
-			if got != tc.want {
-				t.Errorf("parseSyncInterval(%q) = %s, want %s", tc.raw, got, tc.want)
-			}
-			// 回退值必须能安全交给 NewTicker —— 这正是本检查要防的 panic
-			if got <= 0 {
-				t.Fatalf("parseSyncInterval(%q) 返回非正值 %s，会在 NewTicker 处 panic", tc.raw, got)
-			}
-		})
+func clearConfigEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range configEnvKeys {
+		t.Setenv(key, "")
+	}
+	t.Setenv("CONFIG_FILE", "")
+}
+
+func writeTempYAML(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatalf("写临时配置失败: %v", err)
+	}
+	return p
+}
+
+// 不带任何配置文件时必须与改动前一致：纯环境变量 + 今天的默认值。
+// SYNC_INTERVAL 的「非法值」处理已从静默回退改为启动即报错（见 config 包），
+// 这里守住「未配置时默认 5m」这一现状。
+func TestLoadConfigDefaults(t *testing.T) {
+	clearConfigEnv(t)
+
+	cfg, err := loadConfig("")
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.Port != 8081 {
+		t.Errorf("Port = %d, want 8081", cfg.Port)
+	}
+	if cfg.EdgeID != "edge-001" {
+		t.Errorf("EdgeID = %q, want edge-001", cfg.EdgeID)
+	}
+	if cfg.DatabasePath != "./edge.db" {
+		t.Errorf("DatabasePath = %q, want ./edge.db", cfg.DatabasePath)
+	}
+	if cfg.SyncInterval != 5*time.Minute {
+		t.Errorf("SyncInterval = %s, want 5m", cfg.SyncInterval)
+	}
+}
+
+// -config 必须优先于 CONFIG_FILE。
+func TestLoadConfigFlagWinsOverEnvFile(t *testing.T) {
+	clearConfigEnv(t)
+
+	flagFile := writeTempYAML(t, "EDGE_ID: flag-edge\n")
+	envFile := writeTempYAML(t, "EDGE_ID: env-edge\n")
+	t.Setenv("CONFIG_FILE", envFile)
+
+	cfg, err := loadConfig(flagFile)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.EdgeID != "flag-edge" {
+		t.Errorf("EdgeID = %q, want flag-edge", cfg.EdgeID)
+	}
+}
+
+// CONFIG_FILE 指向不存在的文件时回退纯环境变量，而不是启动失败。
+func TestLoadConfigMissingFileFallsBack(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("PORT", "18081")
+
+	cfg, err := loadConfig(filepath.Join(t.TempDir(), "nope.yaml"))
+	if err != nil {
+		t.Fatalf("缺文件时必须回退: %v", err)
+	}
+	if cfg.Port != 18081 {
+		t.Errorf("Port = %d, want 18081（回退后环境变量仍须生效）", cfg.Port)
 	}
 }

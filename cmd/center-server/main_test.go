@@ -273,7 +273,7 @@ func TestInitDatabaseSkipsMigrationWhenConnectFails(t *testing.T) {
 	var sleeps int
 	client, err := initDatabase(unreachableDSN, time.Millisecond, func(time.Duration) {
 		sleeps++
-	}, true)
+	}, true, "development")
 
 	if err == nil {
 		t.Fatal("不可达 DSN 必须返回错误（main 据此以非零码退出）")

@@ -1,0 +1,37 @@
+# IGH 中心端配置示例（NFR-042 配置外部化）
+#
+# 用法：
+#   center-server -config configs/center.yaml
+#   CONFIG_FILE=configs/center.yaml center-server
+#
+# 优先级：环境变量 > 本文件 > 内置默认值。
+# 同名环境变量只要非空就覆盖本文件的值；环境变量为空视同未设置。
+# 未提供 -config / CONFIG_FILE 时完全走环境变量，行为与引入本文件之前一致。
+#
+# 本文件仅演示可配置项与默认值，不是生产配置：
+# 生产必须替换 JWT_SECRET，数据库口令也不应明文入库。
+
+# 运行环境。除 development 外的取值一律按生产处理（默认密钥会拒绝启动）。
+ENV: development
+
+# 监听端口，取值 1-65535。
+PORT: 8201
+
+# 用户 JWT 与设备凭证的签名密钥。生产环境必须显式设置且主备两台一致。
+JWT_SECRET: igh-secret-key-change-in-production
+
+# 中心端 PostgreSQL 连接串（含口令，注意文件权限）。
+DATABASE_URL: postgres://igh:igh_dev_password@localhost:5433/igh?sslmode=disable
+
+# 是否允许业务进程执行 schema 迁移。仅开发环境允许；生产应由发布流程单独迁移。
+AUTO_MIGRATE: false
+
+# Gin 可信反向代理，逗号分隔，支持 CIDR 或裸 IP。
+# 未配置时只信任本机回环（127.0.0.1/32,::1/128）。
+TRUSTED_PROXIES: "127.0.0.1/32,::1/128"
+
+# 设备凭证有效期（Go 时长格式），必须为正数。默认 30 天。
+EDGE_TOKEN_TTL: "720h"
+
+# 管理后台前端产物目录。默认 web/dist。
+UI_DIR: web/dist

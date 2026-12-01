@@ -3,14 +3,15 @@ package main
 import (
 	"context"
 	"database/sql"
+	"flag"
 	"fmt"
 	"log"
 	"os"
 	"os/signal"
-	"strconv"
 	"syscall"
 	"time"
 
+	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/server"
 
@@ -123,7 +124,10 @@ func openCenterDB(dsn string, base time.Duration, sleep func(time.Duration)) (*e
 // initDatabase 连接数据库，并在连接成功后按 autoMigrate 决定是否执行迁移。
 // 连接失败直接返回错误、不碰 schema：DDL 只能发生在确认可达的库上，
 // 否则备机切换时的半迁移状态正是要避免的事故。
-func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), autoMigrate bool) (*ent.Client, error) {
+//
+// env 显式传入而不是内部读环境变量：ENV 可能来自 YAML 配置文件，
+// 生产环境的迁移闸门必须看到配置文件里的值，而不是只有进程环境。
+func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), autoMigrate bool, env string) (*ent.Client, error) {
 	client, err := openCenterDB(dsn, base, sleep)
 	if err != nil {
 		return nil, err
@@ -136,7 +140,7 @@ func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), aut
 	// 在部分失败时留下半迁移状态。生产必须由发布流程单独跑迁移，
 	// 因此改为独立开关 AUTO_MIGRATE，且默认关闭。
 	if autoMigrate {
-		if getEnv("ENV", "development") != "development" {
+		if env != "development" {
 			_ = client.Close()
 			return nil, fmt.Errorf("AUTO_MIGRATE 在生产环境被拒绝：请在发布流程中单独执行迁移，" +
 				"不要让业务进程跑 DDL")
@@ -149,14 +153,31 @@ func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), aut
 	return client, nil
 }
 
+// configFlag 是 -config 参数：YAML 配置文件路径。
+// 优先级高于 CONFIG_FILE 环境变量；两者都为空时纯环境变量启动。
+var configFlag = flag.String("config", "", "YAML 配置文件路径（未指定时读取 CONFIG_FILE 环境变量）")
+
+// loadConfig 抽出启动配置装配，便于在测试中验证 -config/CONFIG_FILE 的优先级。
+func loadConfig(flagValue string) (*config.Config, error) {
+	return config.LoadFromFlag(flagValue, config.RoleCenter)
+}
+
 func main() {
 	log.Println("🚀 Starting IGH Center Server...")
+	flag.Parse()
+
+	cfg, err := loadConfig(*configFlag)
+	if err != nil {
+		// 配置非法必须启动即退出：带病运行会绑定端口并对外提供半残服务。
+		log.Fatalf("❌ 配置加载失败: %v", err)
+	}
+	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
+	log.Printf("🔧 配置来源: %s", cfg.Source)
 
 	// 连接数据库（含连接池与指数退避重试）。
 	// 连接失败即非零码退出；AUTO_MIGRATE 的 DDL 严格排在建连成功之后。
-	dsn := getEnv("DATABASE_URL", "postgres://igh:igh_dev_password@localhost:5433/igh?sslmode=disable")
-	client, err := initDatabase(dsn, connectRetryBase, time.Sleep,
-		getEnv("AUTO_MIGRATE", "false") == "true")
+	client, err := initDatabase(cfg.DatabaseURL, connectRetryBase, time.Sleep,
+		cfg.AutoMigrate, cfg.Env)
 	if err != nil {
 		log.Fatalf("❌ %v", err)
 	}
@@ -170,25 +191,30 @@ func main() {
 	// 必须用同一个密钥，否则切换后所有 Edge 立刻 401，而 401 不计重试 ——
 	// 上传静默停止而 /health 仍返回 ok，是最难排查的一类故障。
 	// 默认值在这里不是「方便本地启动」，而是「生产上必然出错」，故直接拒启。
-	const defaultJWTSecret = "igh-secret-key-change-in-production"
-	jwtSecret := getEnv("JWT_SECRET", defaultJWTSecret)
-	if getEnv("ENV", "development") != "development" && jwtSecret == defaultJWTSecret {
+	jwtSecret := cfg.JWTSecret
+	if cfg.Env != "development" && jwtSecret == config.DefaultCenterJWTSecret {
 		log.Fatalf("❌ 生产环境必须设置 JWT_SECRET（当前为默认值）。" +
 			"主备两台 Center 必须使用同一密钥，否则设备凭证全部失效")
 	}
 
-	// 端口可配置：V6 在本机固定使用 8201，避开 V5 的中心 8101 与边端 8080。
-	// 该端口仍可被 PORT 覆盖，但默认值必须与开发约定一致，避免同机联调串线。
-	port := 8201
-	if raw := getEnv("PORT", ""); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed <= 0 || parsed > 65535 {
-			log.Fatalf("❌ Invalid PORT %q：必须是 1-65535 之间的整数", raw)
-		}
-		port = parsed
-	}
+	// 端口默认 8201（避开 V5 的中心 8101 与边端 8080），可被 PORT / YAML 覆盖。
+	// 取值合法性已在 config.Validate 中校验。
+	port := cfg.Port
 
-	srv := server.NewCenterServer(client, jwtSecret, port)
+	// 可信代理、设备凭证有效期与前端目录同样交给配置来源决定：
+	// 否则 YAML 里的这三个键会变成「写了但不生效」的摆设。
+	srv := server.NewCenterServer(client, jwtSecret, port,
+		server.WithTrustedProxies(cfg.TrustedProxies),
+		server.WithEdgeTokenTTL(cfg.EdgeTokenTTL),
+		server.WithUIDir(cfg.UIDir),
+	)
+
+	// 审计保留期清理：只在真实进程里显式启动。
+	// NewCenterServer 刻意不自动起 ticker —— 测试会大量装配生产路由，
+	// 构造即启动会让每条用例都带一个后台写库 goroutine。
+	retentionCtx, stopRetention := context.WithCancel(context.Background())
+	defer stopRetention()
+	srv.StartAuditRetention(retentionCtx, server.AuditRetentionFromEnv())
 
 	// 启动服务器（goroutine）
 	go func() {
@@ -219,11 +245,4 @@ func main() {
 	}
 
 	log.Println("✅ Server stopped")
-}
-
-func getEnv(key, defaultValue string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-	return defaultValue
 }

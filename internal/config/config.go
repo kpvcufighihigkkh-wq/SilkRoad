@@ -1,0 +1,422 @@
+// Package config 负责 igh-silkroad 的配置加载（NFR-042 配置外部化）。
+//
+// 设计取舍：YAML 文件固化部署基线，环境变量覆盖单个值，内置默认值兜底。
+// 优先级固定为「环境变量 > YAML 文件 > 内置默认值」——现场用文件描述整套
+// 配置，运维临时改一个值不必改文件；不提供 CONFIG_FILE 时纯环境变量启动，
+// 与引入本包之前的行为完全一致，现有部署无需迁移。
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Role 区分中心端与边端：两者的端口、数据库类型、默认密钥都不同，
+// 同一个 YAML schema 必须按角色套用各自的默认值。
+type Role string
+
+const (
+	RoleCenter Role = "center"
+	RoleEdge   Role = "edge"
+)
+
+// 与改动前各 main / server 包中的默认值保持一致。
+//
+// 这些常量集中在这里，是因为 main 还需要用「默认 JWT 密钥」判断生产环境
+// 是否漏配——如果两处各写一份字面量，改动一处就会让判断失效。
+const (
+	// DefaultEdgeTokenTTL 与 api/middleware.DefaultEdgeTokenTTL 同值，
+	// 由单元测试守住两者不漂移（config 不反向依赖 HTTP 层，避免分层倒置）。
+	DefaultEdgeTokenTTL = 30 * 24 * time.Hour
+
+	DefaultCenterJWTSecret = "igh-secret-key-change-in-production"
+	DefaultEdgeJWTSecret   = "edge-secret-key-change-in-production"
+
+	defaultEnv               = "development"
+	defaultCenterPort        = 8201
+	defaultEdgePort          = 8081
+	defaultCenterDatabaseURL = "postgres://igh:igh_dev_password@localhost:5433/igh?sslmode=disable"
+	defaultEdgeDatabasePath  = "./edge.db"
+	defaultEdgeID            = "edge-001"
+	defaultEdgeCenterURL     = "http://localhost:8201"
+	defaultSyncInterval      = 5 * time.Minute
+	defaultTrustedProxies    = "127.0.0.1/32,::1/128"
+	defaultUIDir             = "web/dist"
+)
+
+// knownEnvKeys 是允许从环境变量覆盖的全部键，与 YAML 键一一对应。
+// 测试会断言这里恰好是 16 个键，防止漏接或私自扩张。
+var knownEnvKeys = []string{
+	"ENV",
+	"PORT",
+	"JWT_SECRET",
+	"DATABASE_URL",
+	"DATABASE_PATH",
+	"AUTO_MIGRATE",
+	"TRUSTED_PROXIES",
+	"EDGE_TOKEN_TTL",
+	"UI_DIR",
+	"EDGE_ID",
+	"CENTER_URL",
+	"CENTER_TOKEN",
+	"SYNC_INTERVAL",
+	"EDGE_ADMIN_USERNAME",
+	"EDGE_ADMIN_PASSWORD",
+	"EDGE_BOOTSTRAP_DISABLE",
+}
+
+// Config 是加载并校验完成后的强类型配置。
+type Config struct {
+	Role Role
+
+	// Source 描述值从哪来（文件/环境变量），供启动日志使用。
+	// 只含路径与来源，绝不含任何密钥值。
+	Source string
+
+	Env            string
+	Port           int
+	JWTSecret      string
+	DatabaseURL    string
+	DatabasePath   string
+	AutoMigrate    bool
+	TrustedProxies string
+	EdgeTokenTTL   time.Duration
+	UIDir          string
+
+	EdgeID               string
+	CenterURL            string
+	CenterToken          string
+	SyncInterval         time.Duration
+	EdgeAdminUsername    string
+	EdgeAdminPassword    string
+	EdgeBootstrapDisable bool
+}
+
+// fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
+// 显式 PORT: 0 必须报错，而不是被当成未配置而回退默认端口。
+type fileConfig struct {
+	Env                  string  `yaml:"ENV"`
+	Port                 *int    `yaml:"PORT"`
+	JWTSecret            string  `yaml:"JWT_SECRET"`
+	DatabaseURL          string  `yaml:"DATABASE_URL"`
+	DatabasePath         string  `yaml:"DATABASE_PATH"`
+	AutoMigrate          *bool   `yaml:"AUTO_MIGRATE"`
+	TrustedProxies       string  `yaml:"TRUSTED_PROXIES"`
+	EdgeTokenTTL         *string `yaml:"EDGE_TOKEN_TTL"`
+	UIDir                string  `yaml:"UI_DIR"`
+	EdgeID               string  `yaml:"EDGE_ID"`
+	CenterURL            string  `yaml:"CENTER_URL"`
+	CenterToken          string  `yaml:"CENTER_TOKEN"`
+	SyncInterval         *string `yaml:"SYNC_INTERVAL"`
+	EdgeAdminUsername    string  `yaml:"EDGE_ADMIN_USERNAME"`
+	EdgeAdminPassword    string  `yaml:"EDGE_ADMIN_PASSWORD"`
+	EdgeBootstrapDisable *bool   `yaml:"EDGE_BOOTSTRAP_DISABLE"`
+}
+
+// LoadFromFlag 解析配置路径：-config 参数优先，其次 CONFIG_FILE 环境变量。
+// 两者都没有时返回纯环境变量配置（现有部署的启动方式）。
+func LoadFromFlag(flagValue string, role Role) (*Config, error) {
+	path := strings.TrimSpace(flagValue)
+	if path == "" {
+		path = strings.TrimSpace(os.Getenv("CONFIG_FILE"))
+	}
+	return Load(path, role)
+}
+
+// Load 按「默认值 → YAML → 环境变量」的顺序合成配置并校验。
+//
+// 文件不存在时不报错、回退纯环境变量：CONFIG_FILE 可能指向一个尚未投放的
+// 路径（例如滚动发布期间先上新二进制、后放配置）。这种回退会在 Source 中
+// 明确标注，启动日志能看出「文件被忽略了」，不会静默漂移。
+// 其余读取/解析错误一律返回 —— 配置写坏必须启动即失败。
+func Load(path string, role Role) (*Config, error) {
+	cfg := defaultsFor(role)
+
+	source := "环境变量"
+	if path != "" {
+		data, err := os.ReadFile(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			source = fmt.Sprintf("环境变量（配置文件 %s 不存在，已忽略）", path)
+		case err != nil:
+			return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
+		default:
+			fc, err := decodeFile(path, data)
+			if err != nil {
+				return nil, err
+			}
+			if err := cfg.applyFile(fc); err != nil {
+				return nil, fmt.Errorf("配置文件 %s: %w", path, err)
+			}
+			source = "文件 " + path
+		}
+	}
+
+	envApplied, err := cfg.applyEnv()
+	if err != nil {
+		return nil, err
+	}
+	if path != "" && !strings.Contains(source, "不存在") && envApplied {
+		source += "（环境变量覆盖）"
+	}
+	cfg.Source = source
+
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// decodeFile 严格解码 YAML：未知键直接报错。
+// 拼错的键被静默忽略，现场会误以为配置已生效，排查成本远高于启动失败。
+func decodeFile(path string, data []byte) (*fileConfig, error) {
+	var fc fileConfig
+	if len(bytes.TrimSpace(data)) == 0 {
+		return &fc, nil
+	}
+
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&fc); err != nil {
+		if errors.Is(err, io.EOF) {
+			return &fc, nil
+		}
+		return nil, fmt.Errorf("解析配置文件 %s 失败: %w", path, err)
+	}
+	return &fc, nil
+}
+
+func (c *Config) applyFile(f *fileConfig) error {
+	if f.Env != "" {
+		c.Env = f.Env
+	}
+	if f.Port != nil {
+		c.Port = *f.Port
+	}
+	if f.JWTSecret != "" {
+		c.JWTSecret = f.JWTSecret
+	}
+	if f.DatabaseURL != "" {
+		c.DatabaseURL = f.DatabaseURL
+	}
+	if f.DatabasePath != "" {
+		c.DatabasePath = f.DatabasePath
+	}
+	if f.AutoMigrate != nil {
+		c.AutoMigrate = *f.AutoMigrate
+	}
+	if f.TrustedProxies != "" {
+		c.TrustedProxies = f.TrustedProxies
+	}
+	if f.EdgeTokenTTL != nil && *f.EdgeTokenTTL != "" {
+		ttl, err := parsePositiveDuration("EDGE_TOKEN_TTL", *f.EdgeTokenTTL)
+		if err != nil {
+			return err
+		}
+		c.EdgeTokenTTL = ttl
+	}
+	if f.UIDir != "" {
+		c.UIDir = f.UIDir
+	}
+	if f.EdgeID != "" {
+		c.EdgeID = f.EdgeID
+	}
+	if f.CenterURL != "" {
+		c.CenterURL = f.CenterURL
+	}
+	if f.CenterToken != "" {
+		c.CenterToken = f.CenterToken
+	}
+	if f.SyncInterval != nil && *f.SyncInterval != "" {
+		interval, err := parsePositiveDuration("SYNC_INTERVAL", *f.SyncInterval)
+		if err != nil {
+			return err
+		}
+		c.SyncInterval = interval
+	}
+	if f.EdgeAdminUsername != "" {
+		c.EdgeAdminUsername = f.EdgeAdminUsername
+	}
+	if f.EdgeAdminPassword != "" {
+		c.EdgeAdminPassword = f.EdgeAdminPassword
+	}
+	if f.EdgeBootstrapDisable != nil {
+		c.EdgeBootstrapDisable = *f.EdgeBootstrapDisable
+	}
+	return nil
+}
+
+// applyEnv 用环境变量覆盖当前值。空字符串视同未设置，
+// 与改动前 getEnv/os.Getenv 的语义保持一致。
+func (c *Config) applyEnv() (bool, error) {
+	applied := false
+	setStr := func(key string, dst *string) {
+		if v := os.Getenv(key); v != "" {
+			*dst = v
+			applied = true
+		}
+	}
+
+	setStr("ENV", &c.Env)
+	setStr("JWT_SECRET", &c.JWTSecret)
+	setStr("DATABASE_URL", &c.DatabaseURL)
+	setStr("DATABASE_PATH", &c.DatabasePath)
+	setStr("TRUSTED_PROXIES", &c.TrustedProxies)
+	setStr("UI_DIR", &c.UIDir)
+	setStr("EDGE_ID", &c.EdgeID)
+	setStr("CENTER_URL", &c.CenterURL)
+	setStr("CENTER_TOKEN", &c.CenterToken)
+	setStr("EDGE_ADMIN_USERNAME", &c.EdgeAdminUsername)
+	setStr("EDGE_ADMIN_PASSWORD", &c.EdgeAdminPassword)
+
+	if v := os.Getenv("PORT"); v != "" {
+		port, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return applied, fmt.Errorf("环境变量 PORT=%q 不是合法整数: %w", v, err)
+		}
+		c.Port = port
+		applied = true
+	}
+	if v := os.Getenv("AUTO_MIGRATE"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return applied, fmt.Errorf("环境变量 AUTO_MIGRATE=%q 不是合法布尔值（true/false/1/0）: %w", v, err)
+		}
+		c.AutoMigrate = b
+		applied = true
+	}
+	if v := os.Getenv("EDGE_BOOTSTRAP_DISABLE"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return applied, fmt.Errorf("环境变量 EDGE_BOOTSTRAP_DISABLE=%q 不是合法布尔值（true/false/1/0）: %w", v, err)
+		}
+		c.EdgeBootstrapDisable = b
+		applied = true
+	}
+	if v := os.Getenv("EDGE_TOKEN_TTL"); v != "" {
+		ttl, err := parsePositiveDuration("EDGE_TOKEN_TTL", v)
+		if err != nil {
+			return applied, err
+		}
+		c.EdgeTokenTTL = ttl
+		applied = true
+	}
+	if v := os.Getenv("SYNC_INTERVAL"); v != "" {
+		interval, err := parsePositiveDuration("SYNC_INTERVAL", v)
+		if err != nil {
+			return applied, err
+		}
+		c.SyncInterval = interval
+		applied = true
+	}
+
+	return applied, nil
+}
+
+// parsePositiveDuration 解析 Go 时长字符串并要求为正。
+//
+// 非正值必须在这里拦下：SYNC_INTERVAL 传给 time.NewTicker 会直接 panic，
+// EDGE_TOKEN_TTL 为负则签发出的设备凭证立即过期（401 不计重试，同步静默停止）。
+func parsePositiveDuration(key, raw string) (time.Duration, error) {
+	d, err := time.ParseDuration(strings.TrimSpace(raw))
+	if err != nil {
+		return 0, fmt.Errorf("%s=%q 不是合法时长（示例 5m、720h）: %w", key, raw, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("%s=%q 必须为正数", key, raw)
+	}
+	return d, nil
+}
+
+// Validate 校验配置的可用性。按角色只校验该端真正使用的存储字段：
+// 中心端用 PostgreSQL（DATABASE_URL），边端用 SQLite（DATABASE_PATH）——
+// 两边都强制要求会让现有纯环境变量部署直接起不来。
+func (c *Config) Validate() error {
+	if c.Port < 1 || c.Port > 65535 {
+		return fmt.Errorf("PORT 必须在 1-65535 之间，当前为 %d", c.Port)
+	}
+	if strings.TrimSpace(c.JWTSecret) == "" {
+		return errors.New("JWT_SECRET 不能为空")
+	}
+	// 直接构造的负值无论哪个角色都拒绝（Validate 也要能独立被调用）。
+	if c.EdgeTokenTTL < 0 {
+		return fmt.Errorf("EDGE_TOKEN_TTL 必须为正数，当前为 %s", c.EdgeTokenTTL)
+	}
+	if c.SyncInterval < 0 {
+		return fmt.Errorf("SYNC_INTERVAL 必须为正数，当前为 %s", c.SyncInterval)
+	}
+
+	switch c.Role {
+	case RoleCenter:
+		if strings.TrimSpace(c.DatabaseURL) == "" {
+			return errors.New("DATABASE_URL 不能为空（中心端使用 PostgreSQL）")
+		}
+		if c.EdgeTokenTTL <= 0 {
+			return fmt.Errorf("EDGE_TOKEN_TTL 必须为正数，当前为 %s", c.EdgeTokenTTL)
+		}
+	case RoleEdge:
+		if strings.TrimSpace(c.DatabasePath) == "" {
+			return errors.New("DATABASE_PATH 不能为空（边端使用 SQLite）")
+		}
+		if c.SyncInterval <= 0 {
+			return fmt.Errorf("SYNC_INTERVAL 必须为正数，当前为 %s", c.SyncInterval)
+		}
+	default:
+		return fmt.Errorf("未知的配置角色 %q", c.Role)
+	}
+
+	return validateTrustedProxies(c.TrustedProxies)
+}
+
+// validateTrustedProxies 逐项校验代理地址，允许 CIDR 或裸 IP。
+// 未配置（空串）是合法的：applyTrustedProxies 会回退到「只信本机回环」。
+func validateTrustedProxies(raw string) error {
+	for _, part := range strings.Split(raw, ",") {
+		entry := strings.TrimSpace(part)
+		if entry == "" {
+			continue
+		}
+		if _, _, err := net.ParseCIDR(entry); err != nil {
+			if net.ParseIP(entry) == nil {
+				return fmt.Errorf("TRUSTED_PROXIES 项 %q 既不是 CIDR 也不是 IP", entry)
+			}
+		}
+	}
+	return nil
+}
+
+// defaultsFor 返回与改动前一致的默认值（不含任何密钥以外的新增必填项）。
+func defaultsFor(role Role) Config {
+	cfg := Config{
+		Role: role,
+		Env:  defaultEnv,
+	}
+
+	switch role {
+	case RoleCenter:
+		cfg.Port = defaultCenterPort
+		cfg.JWTSecret = DefaultCenterJWTSecret
+		cfg.DatabaseURL = defaultCenterDatabaseURL
+		cfg.TrustedProxies = defaultTrustedProxies
+		cfg.EdgeTokenTTL = DefaultEdgeTokenTTL
+		cfg.UIDir = defaultUIDir
+	case RoleEdge:
+		cfg.Port = defaultEdgePort
+		cfg.JWTSecret = DefaultEdgeJWTSecret
+		cfg.DatabasePath = defaultEdgeDatabasePath
+		cfg.EdgeID = defaultEdgeID
+		cfg.CenterURL = defaultEdgeCenterURL
+		cfg.SyncInterval = defaultSyncInterval
+	}
+
+	return cfg
+}
