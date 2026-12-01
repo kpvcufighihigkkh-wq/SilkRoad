@@ -103,20 +103,71 @@ func (s *BobbinService) GetBobbin(ctx context.Context, id string) (*BobbinRespon
 	return s.toBobbinResponse(bobbin), nil
 }
 
+// BobbinListFilter 丝锭列表的过滤条件。
+//
+// 用结构体承载而非继续追加位置参数：lot/barrel/carton/pallet 四个 UUID 同型，
+// 位置调用写反了照样编译，接口却会静默返回另一个容器的数据。
+type BobbinListFilter struct {
+	LotID    string
+	Status   string
+	BarrelID string
+	CartonID string
+	PalletID string
+}
+
+// parseUUIDFilter 解析过滤用的 UUID 字符串，非法值统一映射到 10001。
+func parseUUIDFilter(name, raw string) (uuid.UUID, error) {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		return uuid.Nil, &ServiceError{Code: 10001, Message: "无效的" + name + "：" + raw}
+	}
+	return id, nil
+}
+
 // ListBobbins 查询丝锭列表
-func (s *BobbinService) ListBobbins(ctx context.Context, page, pageSize int, lotID, status string) ([]*BobbinResponse, int, error) {
+func (s *BobbinService) ListBobbins(ctx context.Context, page, pageSize int, filter BobbinListFilter) ([]*BobbinResponse, int, error) {
 	query := s.client.Bobbin.Query()
 
-	// 过滤条件
-	if lotID != "" {
-		id, err := uuid.Parse(lotID)
-		if err == nil {
-			query = query.Where(bobbin.LotIDEQ(id))
+	// 四个 UUID 过滤参数一律严格解析。
+	//
+	// 旧实现对 lot_id 的解析错误直接吞掉，于是 ?lot_id=垃圾 等价于「不过滤」，
+	// 接口会把全厂丝饼当作该批次的结果返回 —— 前端无从分辨是空批次还是参数拼错。
+	// 容器过滤（barrel/carton/pallet）沿用同一口径：入参错误收敛到 10001，
+	// 由 handler 映射为 400，而不是静默退化成全量。
+	if filter.LotID != "" {
+		id, err := parseUUIDFilter("批次ID", filter.LotID)
+		if err != nil {
+			return nil, 0, err
 		}
+		query = query.Where(bobbin.LotIDEQ(id))
 	}
 
-	if status != "" {
-		query = query.Where(bobbin.StatusEQ(bobbin.Status(status)))
+	if filter.BarrelID != "" {
+		id, err := parseUUIDFilter("落纱桶ID", filter.BarrelID)
+		if err != nil {
+			return nil, 0, err
+		}
+		query = query.Where(bobbin.BarrelIDEQ(id))
+	}
+
+	if filter.CartonID != "" {
+		id, err := parseUUIDFilter("纸箱ID", filter.CartonID)
+		if err != nil {
+			return nil, 0, err
+		}
+		query = query.Where(bobbin.CartonIDEQ(id))
+	}
+
+	if filter.PalletID != "" {
+		id, err := parseUUIDFilter("托盘ID", filter.PalletID)
+		if err != nil {
+			return nil, 0, err
+		}
+		query = query.Where(bobbin.PalletIDEQ(id))
+	}
+
+	if filter.Status != "" {
+		query = query.Where(bobbin.StatusEQ(bobbin.Status(filter.Status)))
 	}
 
 	// 查询总数

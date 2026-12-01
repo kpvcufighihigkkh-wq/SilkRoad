@@ -3,11 +3,13 @@ package service_test
 import (
 	"context"
 	"errors"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -377,4 +379,254 @@ func seedInspectBobbin(t *testing.T, client *ent.Client, number string) *ent.Bob
 	}
 
 	return bobbinRow
+}
+
+// bobbinContainerFixture 是「同批次、不同容器」的丝饼样本：
+//
+//	palletA: BOBBIN-P-A1(completed)、BOBBIN-P-A2(producing)
+//	palletB: BOBBIN-P-B1(completed)
+//	barrelA: BOBBIN-R-1(producing)
+//	cartonA: BOBBIN-C-1(completed)
+//	无容器:  BOBBIN-N-1(producing)
+//
+// 每个容器都有唯一可命中的成员，且总有丝饼落在容器外：若过滤谓词写错
+// （例如漏掉 WHERE），「未装箱的也一起返回」会让总数对不上。
+type bobbinContainerFixture struct {
+	lotID    uuid.UUID
+	palletA  uuid.UUID
+	palletB  uuid.UUID
+	barrelID uuid.UUID
+	cartonID uuid.UUID
+}
+
+func seedBobbinsInContainers(t *testing.T, client *ent.Client) bobbinContainerFixture {
+	t.Helper()
+	ctx := context.Background()
+
+	lotRow, err := client.Lot.Create().
+		SetLotNumber("LOT-CONTAINER-FILTER").
+		SetProductType(lot.ProductType("FDY")).
+		SetPlannedQuantity(100).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create lot: %v", err)
+	}
+
+	palletA, err := client.Pallet.Create().
+		SetPalletCode("PLT-FILTER-A").
+		SetLotID(lotRow.ID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create pallet A: %v", err)
+	}
+	palletB, err := client.Pallet.Create().
+		SetPalletCode("PLT-FILTER-B").
+		SetLotID(lotRow.ID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create pallet B: %v", err)
+	}
+	barrelRow, err := client.Barrel.Create().
+		SetBarrelNumber("BRL-FILTER-1").
+		SetLotID(lotRow.ID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create barrel: %v", err)
+	}
+	cartonRow, err := client.Carton.Create().
+		SetCartonNumber("CTN-FILTER-1").
+		SetLotID(lotRow.ID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create carton: %v", err)
+	}
+
+	// 每枚丝饼用独立的纺丝位号与编号，避免唯一约束与 Positive 校验干扰。
+	seeds := []struct {
+		number string
+		pos    int
+		status string
+		pallet uuid.UUID
+		barrel uuid.UUID
+		carton uuid.UUID
+	}{
+		{"BOBBIN-P-A1", 1, "completed", palletA.ID, uuid.Nil, uuid.Nil},
+		{"BOBBIN-P-A2", 2, "producing", palletA.ID, uuid.Nil, uuid.Nil},
+		{"BOBBIN-P-B1", 3, "completed", palletB.ID, uuid.Nil, uuid.Nil},
+		{"BOBBIN-R-1", 4, "producing", uuid.Nil, barrelRow.ID, uuid.Nil},
+		{"BOBBIN-C-1", 5, "completed", uuid.Nil, uuid.Nil, cartonRow.ID},
+		{"BOBBIN-N-1", 6, "producing", uuid.Nil, uuid.Nil, uuid.Nil},
+	}
+	for _, s := range seeds {
+		builder := client.Bobbin.Create().
+			SetBobbinNumber(s.number).
+			SetLotID(lotRow.ID).
+			SetSpinningPosition(s.pos).
+			SetGrossWeight(1.5).
+			SetNetWeight(1.2).
+			SetStatus(bobbinStatus(s.status))
+		// uuid.Nil 表示「未装该容器」：不能调用 SetPalletID(uuid.Nil)，
+		// 否则会写入全零 UUID 而不是 NULL，等于伪造了一个「全零托盘」成员。
+		if s.pallet != uuid.Nil {
+			builder.SetPalletID(s.pallet)
+		}
+		if s.barrel != uuid.Nil {
+			builder.SetBarrelID(s.barrel)
+		}
+		if s.carton != uuid.Nil {
+			builder.SetCartonID(s.carton)
+		}
+		if _, err := builder.Save(ctx); err != nil {
+			t.Fatalf("create bobbin %s: %v", s.number, err)
+		}
+	}
+
+	return bobbinContainerFixture{
+		lotID:    lotRow.ID,
+		palletA:  palletA.ID,
+		palletB:  palletB.ID,
+		barrelID: barrelRow.ID,
+		cartonID: cartonRow.ID,
+	}
+}
+
+// bobbinStatus 把字符串转成 ent 的枚举值，省去在每个测试里重复导入。
+func bobbinStatus(s string) bobbin.Status {
+	return bobbin.Status(s)
+}
+
+// 按容器过滤必须只返回该容器内的丝饼，且 pagination.total 等于容器内枚数。
+//
+// 交付说明 §3.1 与 §六要求 GET /v1/bobbins 支持 barrel_id / carton_id / pallet_id；
+// 此前只认 lot_id / status，前端只能按批次取回后自行筛。
+func TestListBobbins_FiltersByContainer(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewBobbinService(client)
+	f := seedBobbinsInContainers(t, client)
+
+	cases := []struct {
+		name   string
+		filter service.BobbinListFilter
+		want   []string
+	}{
+		{"pallet_id", service.BobbinListFilter{PalletID: f.palletA.String()}, []string{"BOBBIN-P-A1", "BOBBIN-P-A2"}},
+		{"barrel_id", service.BobbinListFilter{BarrelID: f.barrelID.String()}, []string{"BOBBIN-R-1"}},
+		{"carton_id", service.BobbinListFilter{CartonID: f.cartonID.String()}, []string{"BOBBIN-C-1"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			list, total, err := svc.ListBobbins(ctx, 1, 100, tc.filter)
+			if err != nil {
+				t.Fatalf("ListBobbins: %v", err)
+			}
+			if total != len(tc.want) {
+				t.Errorf("total = %d, want %d（total 必须是过滤后的枚数）", total, len(tc.want))
+			}
+			got := make(map[string]struct{}, len(list))
+			for _, b := range list {
+				got[b.BobbinNumber] = struct{}{}
+			}
+			if len(got) != len(tc.want) {
+				t.Fatalf("返回 %d 枚, want %d；实际=%v", len(got), len(tc.want), keysOf(got))
+			}
+			for _, want := range tc.want {
+				if _, ok := got[want]; !ok {
+					t.Errorf("缺少 %s；实际=%v", want, keysOf(got))
+				}
+			}
+		})
+	}
+}
+
+// 容器过滤与 status 组合必须同时生效（AND），不能一个覆盖另一个。
+func TestListBobbins_ContainerFilterCombinesWithStatus(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewBobbinService(client)
+	f := seedBobbinsInContainers(t, client)
+
+	list, total, err := svc.ListBobbins(ctx, 1, 100, service.BobbinListFilter{
+		PalletID: f.palletA.String(),
+		Status:   "completed",
+	})
+	if err != nil {
+		t.Fatalf("ListBobbins: %v", err)
+	}
+	if total != 1 {
+		t.Errorf("total = %d, want 1（palletA 内只有 1 枚 completed）", total)
+	}
+	if len(list) != 1 || list[0].BobbinNumber != "BOBBIN-P-A1" {
+		got := make([]string, 0, len(list))
+		for _, b := range list {
+			got = append(got, b.BobbinNumber)
+		}
+		t.Errorf("返回 = %v, want [BOBBIN-P-A1]", got)
+	}
+	if list[0].PalletID == nil || *list[0].PalletID != f.palletA.String() {
+		t.Errorf("pallet_id = %v, want %s（响应必须带出所属托盘）", list[0].PalletID, f.palletA)
+	}
+}
+
+// 回归：不带任何新参数时，结果与改动前一致 —— 全量、无隐式过滤。
+func TestListBobbins_NoFilterReturnsAll(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewBobbinService(client)
+	seedBobbinsInContainers(t, client)
+
+	list, total, err := svc.ListBobbins(ctx, 1, 100, service.BobbinListFilter{})
+	if err != nil {
+		t.Fatalf("ListBobbins: %v", err)
+	}
+	if total != 6 {
+		t.Errorf("total = %d, want 6（无过滤应返回全部，包含未装容器的）", total)
+	}
+	if len(list) != 6 {
+		t.Errorf("返回 %d 枚, want 6", len(list))
+	}
+}
+
+// 非法 UUID 不得静默退化为「不加过滤」。
+//
+// 旧实现对非法 lot_id 直接忽略解析错误，?lot_id=垃圾 会返回全量 ——
+// 前端把它当成「该批次 0 枚」还是「全厂丝饼」全凭巧合。四个 UUID 过滤参数
+// 统一返回 10001（入参错误），由 handler 映射为 400。
+func TestListBobbins_RejectsMalformedUUIDFilters(t *testing.T) {
+	client := newTestClient(t)
+	ctx := context.Background()
+	svc := service.NewBobbinService(client)
+
+	cases := []struct {
+		name   string
+		filter service.BobbinListFilter
+	}{
+		{"lot_id", service.BobbinListFilter{LotID: "not-a-uuid"}},
+		{"pallet_id", service.BobbinListFilter{PalletID: "not-a-uuid"}},
+		{"barrel_id", service.BobbinListFilter{BarrelID: "not-a-uuid"}},
+		{"carton_id", service.BobbinListFilter{CartonID: "not-a-uuid"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			list, total, err := svc.ListBobbins(ctx, 1, 100, tc.filter)
+			if err == nil {
+				t.Fatalf("非法 %s 应报错，实际返回 %d 枚（total=%d）—— 静默退化为全量", tc.name, len(list), total)
+			}
+			if code := serviceErrorCode(t, err); code != 10001 {
+				t.Errorf("error code = %d, want 10001", code)
+			}
+		})
+	}
+}
+
+// keysOf 把集合键排序后返回，仅用于失败信息。
+func keysOf(m map[string]struct{}) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }

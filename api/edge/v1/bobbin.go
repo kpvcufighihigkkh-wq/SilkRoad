@@ -53,11 +53,18 @@ func (h *BobbinHandler) GetBobbin(c *gin.Context) {
 // @Router /v1/bobbins [get]
 func (h *BobbinHandler) ListBobbins(c *gin.Context) {
 	page, pageSize := api.ParsePagination(c.DefaultQuery("page", "1"), c.DefaultQuery("page_size", "20"))
-	lotID := c.Query("lot_id")
-	status := c.Query("status")
+	filter := service.BobbinListFilter{
+		LotID:  c.Query("lot_id"),
+		Status: c.Query("status"),
+	}
 
-	bobbins, total, err := h.bobbinService.ListBobbins(c.Request.Context(), page, pageSize, lotID, status)
+	bobbins, total, err := h.bobbinService.ListBobbins(c.Request.Context(), page, pageSize, filter)
 	if err != nil {
+		// 非法 UUID 已由 service 收敛成 10001；边端其余写接口同样按 400 透传。
+		if svcErr, ok := err.(*service.ServiceError); ok {
+			c.JSON(http.StatusBadRequest, api.Error(svcErr.Code, svcErr.Message))
+			return
+		}
 		c.JSON(http.StatusInternalServerError, api.Error(api.CodeInternalError, err.Error()))
 		return
 	}

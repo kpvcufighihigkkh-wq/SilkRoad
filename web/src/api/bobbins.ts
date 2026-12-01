@@ -43,6 +43,12 @@ export interface Bobbin {
 
 export interface BobbinListQuery extends PageQuery {
   lot_id?: string
+  /** 所属托盘。托盘详情页按它取盘内明细，不再按批次拉回后前端筛选。 */
+  pallet_id?: string
+  /** 所属落纱桶。 */
+  barrel_id?: string
+  /** 所属纸箱。 */
+  carton_id?: string
   status?: BobbinStatus
 }
 
@@ -54,6 +60,9 @@ export async function listBobbins(
     page_size: query.page_size ?? 20,
   }
   if (query.lot_id) params.lot_id = query.lot_id
+  if (query.pallet_id) params.pallet_id = query.pallet_id
+  if (query.barrel_id) params.barrel_id = query.barrel_id
+  if (query.carton_id) params.carton_id = query.carton_id
   if (query.status) params.status = query.status
 
   const { data } = await http.get<PaginatedResponse<Bobbin>>('/v1/bobbins', { params })

@@ -72,16 +72,31 @@ func (h *BobbinHandler) GetBobbin(c *gin.Context) {
 // @Param page query int false "页码" default(1)
 // @Param page_size query int false "每页数量" default(20)
 // @Param lot_id query string false "批次ID"
+// @Param barrel_id query string false "落纱桶ID"
+// @Param carton_id query string false "纸箱ID"
+// @Param pallet_id query string false "托盘ID"
 // @Param status query string false "状态"
 // @Success 200 {object} api.Response{data=api.PageResponse{list=[]service.BobbinResponse}}
+// @Failure 400 {object} api.Response
 // @Router /v1/bobbins [get]
 func (h *BobbinHandler) ListBobbins(c *gin.Context) {
 	page, pageSize := api.ParsePagination(c.DefaultQuery("page", "1"), c.DefaultQuery("page_size", "20"))
-	lotID := c.Query("lot_id")
-	status := c.Query("status")
+	filter := service.BobbinListFilter{
+		LotID:    c.Query("lot_id"),
+		BarrelID: c.Query("barrel_id"),
+		CartonID: c.Query("carton_id"),
+		PalletID: c.Query("pallet_id"),
+		Status:   c.Query("status"),
+	}
 
-	bobbins, total, err := h.bobbinService.ListBobbins(c.Request.Context(), page, pageSize, lotID, status)
+	bobbins, total, err := h.bobbinService.ListBobbins(c.Request.Context(), page, pageSize, filter)
 	if err != nil {
+		// 非法 UUID 属于入参错误：service 已收敛成 10001，这里映射为 400。
+		// 其余错误仍按 500 上报，避免把数据库故障说成用户填错。
+		if svcErr, ok := err.(*service.ServiceError); ok {
+			c.JSON(http.StatusBadRequest, api.Error(svcErr.Code, svcErr.Message))
+			return
+		}
 		c.JSON(http.StatusInternalServerError, api.Error(api.CodeServerError, err.Error()))
 		return
 	}
