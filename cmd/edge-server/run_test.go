@@ -19,6 +19,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	_ "modernc.org/sqlite"
 )
@@ -172,7 +173,63 @@ func TestRun_WritesGeneratedPasswordFileIntoDataDir(t *testing.T) {
 	}
 }
 
-// 自动生成密码并落盘时，日志只能出现文件路径，绝不能出现密码本身。
+// 日志落盘必须由 run 装配：临时目录里出现当天文件，且包含启动期日志。
+// 这守住「初始化放在 run 开头、任何运行期日志之前」这条接线。
+func TestRun_WritesDailyLogFile(t *testing.T) {
+	dir := t.TempDir()
+	logDir := filepath.Join(dir, "logs")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		t.Fatalf("创建日志目录失败: %v", err)
+	}
+
+	cfg := edgeRunTestConfig(freeTCPPort(t), filepath.Join(dir, "edge.db"))
+	cfg.LogFile = logDir
+
+	oldOut := log.Writer()
+	t.Cleanup(func() { log.SetOutput(oldOut) })
+	// run 不再自行关闭文件日志（main 在最终日志后才关）：测试结束时
+	// 显式关闭，避免临时目录里的文件句柄泄漏到下一个用例。
+	t.Cleanup(logging.Close)
+
+	runEdgeAndCancel(t, cfg)
+
+	path := filepath.Join(logDir, "edge-"+time.Now().Format("2006-01-02")+".log")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("当天日志文件未生成: %v", err)
+	}
+	if !strings.Contains(string(data), "Edge server initialized") {
+		t.Fatalf("日志文件缺少启动期日志:\n%s", data)
+	}
+}
+
+// 日志目录不可用必须按启动失败处理，且在打开数据库之前退出：
+// 服务跑起来却没有日志，比启动失败更难排查。
+func TestRun_FailsWhenLogFileUnusable(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatalf("写占位文件失败: %v", err)
+	}
+
+	dbPath := filepath.Join(dir, "edge.db")
+	cfg := edgeRunTestConfig(freeTCPPort(t), dbPath)
+	cfg.LogFile = blocker
+	// 前一个用例可能留下了文件 writer；先收尾再断言初始化失败。
+	t.Cleanup(logging.Close)
+
+	err := run(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("日志目录不可用时 run 必须返回错误")
+	}
+	if !strings.Contains(err.Error(), "EDGE_LOG_FILE") {
+		t.Errorf("错误信息必须点名 EDGE_LOG_FILE，得到 %v", err)
+	}
+	if _, statErr := os.Stat(dbPath); !os.IsNotExist(statErr) {
+		t.Errorf("日志初始化失败后不应继续打开数据库（Stat err = %v）", statErr)
+	}
+}
+
 // 边端常以 Windows 服务运行，日志会被采集器转发并长期留存；密码一旦进日志，
 // 落盘带来的「只此一份」就形同虚设。用仓库内已有的 log.SetOutput 捕获手法
 // 对真实 run 路径做断言，而不是只测 service 层。

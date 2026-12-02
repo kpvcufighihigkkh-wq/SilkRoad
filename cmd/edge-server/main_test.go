@@ -7,13 +7,14 @@ import (
 	"time"
 )
 
-// configEnvKeys 与 internal/config 的 16 个环境变量键一致。
+// configEnvKeys 与 internal/config 的环境变量键一致（日志键按边端取）。
 // 测试必须全部清空，否则宿主机残留的配置会让「默认值」断言失真。
 var configEnvKeys = []string{
 	"ENV", "PORT", "JWT_SECRET", "DATABASE_URL", "DATABASE_PATH",
 	"AUTO_MIGRATE", "TRUSTED_PROXIES", "EDGE_TOKEN_TTL", "UI_DIR",
 	"EDGE_ID", "CENTER_URL", "CENTER_TOKEN", "SYNC_INTERVAL",
 	"EDGE_ADMIN_USERNAME", "EDGE_ADMIN_PASSWORD", "EDGE_BOOTSTRAP_DISABLE",
+	"EDGE_LOGIN_ALLOWED_CIDRS", "EDGE_LOG_FILE",
 }
 
 func clearConfigEnv(t *testing.T) {

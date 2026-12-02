@@ -1,5 +1,10 @@
 # Edge Server Dockerfile
-FROM golang:1.21-alpine AS builder
+#
+# 构建镜像 tag 必须与 go.mod 的 go 指令匹配（当前 1.26.4）：
+# 1.21 无论在离线环境还是联网环境都无法编译，go 的 toolchain 自动下载
+# 在无外网的构建机/代理后面会失败，构建直接中断。这里锁定 1.26.4-alpine，
+# 与 go.mod 精确一致；升级 go.mod 时同步改这里。
+FROM golang:1.26.4-alpine AS builder
 
 WORKDIR /build
 
@@ -22,7 +27,8 @@ FROM alpine:latest
 LABEL maintainer="IGH Silkroad Team"
 LABEL description="IGH Edge Server - Production Line Edge Device Service"
 
-# 安装运行时依赖
+# 安装运行时依赖：CA 证书用于访问 HTTPS 上游/中心端；tzdata 用于按天
+# 日志文件与时间戳得到正确的本地日期（alpine 默认不带时区库）。
 RUN apk --no-cache add ca-certificates tzdata
 
 # 创建非root用户

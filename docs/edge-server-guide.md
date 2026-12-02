@@ -857,6 +857,26 @@ edge-server.exe -service uninstall -service-exec
 - 卸载用 `sc.exe stop` + `sc.exe delete`；stop 失败（服务本就没在跑）不会阻断
   delete，输出里会有警告。
 
+#### 1.1.1 服务模式下的日志落盘
+
+SCM 拉起进程时 stdout 不可见，默认的 `log` 输出等于直接丢弃，现场排障没有
+依据。可设置日志目录让日志同时写 stdout 与按天文件：
+
+| 变量 | 服务 | 示例 |
+|---|---|---|
+| `EDGE_LOG_FILE` | 边端 `edge-server.exe` | `EDGE_LOG_FILE=D:\igh-edge\logs` |
+| `CENTER_LOG_FILE` | 中心端 `center-server.exe` | `CENTER_LOG_FILE=D:\igh-center\logs` |
+
+- 值为**目录**，服务在该目录下生成 `edge-2026-12-02.log` / `center-2026-12-02.log`；
+  跨日后下一次写入自动切换到新文件，同一日期重启则追加，不截断。
+- 目录必须事先存在且服务账户可写；不可用时进程按启动失败退出并报错点名变量名，
+  不会跑起来后静默丢日志。
+- 留空（默认）或未设置 = 仅 stdout，开发行为不变。
+- 服务读不到当前终端的临时环境变量，请用 `setx /M EDGE_LOG_FILE "D:\igh-edge\logs"`
+  设置为系统级变量（改完需重启服务）。
+- 文件权限按 `0600` 创建；Windows 会忽略 mode 并继承目录 ACL，请按前文
+  `icacls` 的说明收紧日志目录权限。
+
 ### 2. 日志管理
 
 ```bash

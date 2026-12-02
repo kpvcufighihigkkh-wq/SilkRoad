@@ -6,10 +6,14 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/yourusername/igh-silkroad/internal/config"
 )
 
 // 假驱动名。仅用于验证 database/sql 的池参数确实被应用，
@@ -351,5 +355,25 @@ func TestSleepWithContextWaits(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed < 20*time.Millisecond {
 		t.Fatalf("仅等待 %s，want >= 20ms", elapsed)
+	}
+}
+
+// run 的第一件事是装配日志落盘：目录不可用必须启动即失败，
+// 且错误点名 CENTER_LOG_FILE（不是边端的 EDGE_LOG_FILE），
+// 不能带着一个不可知的日志状态继续连库。
+func TestRun_FailsWhenLogFileUnusable(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatalf("写占位文件失败: %v", err)
+	}
+
+	cfg := &config.Config{Role: config.RoleCenter, LogFile: blocker}
+	err := run(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("日志目录不可用时 run 必须返回错误")
+	}
+	if !strings.Contains(err.Error(), "CENTER_LOG_FILE") {
+		t.Errorf("错误信息必须点名 CENTER_LOG_FILE，得到 %v", err)
 	}
 }

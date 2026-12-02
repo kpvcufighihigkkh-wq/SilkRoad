@@ -60,6 +60,13 @@ docker-compose down
 
 ## 构建镜像
 
+> **构建镜像的 Go 版本必须与 `go.mod` 一致。** Dockerfile 的 builder 阶段从
+> `golang:1.21-alpine` 升级为 `golang:1.26-alpine`（`go.mod` 要求 `go 1.26.4`）。
+> 旧 tag 在离线构建机上无法自动下载工具链，`go mod download` 之前就会失败。
+> 升级 `go.mod` 的 go 指令时请同步更新 Dockerfile 的 builder tag。
+> 运行阶段仍是 `alpine:latest`，并安装 `ca-certificates` 与 `tzdata`
+>（按天日志文件名和本地时间戳依赖时区库）。
+
 ### 构建 Edge Server 镜像
 
 ```bash
@@ -131,8 +138,8 @@ docker-compose exec edge-server cat /data/initial-admin-password.txt
 
 ```bash
 # 在构建机（Go 1.26.4）上交叉编译，再放进容器。
-# 注意：当前 Dockerfile 的 builder 是 golang:1.21，与 go.mod 的 1.26.4 不匹配，
-# 不要在镜像构建阶段编译本工具；待 builder 镜像升级后可作为独立镜像提供。
+# Dockerfile 的 builder 已与 go.mod 对齐为 golang:1.26.4-alpine；
+# 也可以直接在镜像构建阶段编译，见上方 Dockerfile 说明。
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o edge-user ./cmd/edge-user
 docker cp edge-user igh-edge-server:/app/edge-user
 

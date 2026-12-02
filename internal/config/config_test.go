@@ -176,6 +176,7 @@ func checkCenterDefaults(t *testing.T, cfg *Config) {
 		"TrustedProxies": "127.0.0.1/32,::1/128",
 		"EdgeTokenTTL":   DefaultEdgeTokenTTL,
 		"UIDir":          "web/dist",
+		"LogFile":        "",
 	}
 	got := map[string]any{
 		"Env":            cfg.Env,
@@ -186,6 +187,7 @@ func checkCenterDefaults(t *testing.T, cfg *Config) {
 		"TrustedProxies": cfg.TrustedProxies,
 		"EdgeTokenTTL":   cfg.EdgeTokenTTL,
 		"UIDir":          cfg.UIDir,
+		"LogFile":        cfg.LogFile,
 	}
 	for key, wantVal := range want {
 		if got[key] != wantVal {
@@ -210,6 +212,7 @@ func checkEdgeDefaults(t *testing.T, cfg *Config) {
 		"DatabaseURL":    "",
 		"TrustedProxies": "",
 		"EdgeTokenTTL":   time.Duration(0),
+		"LogFile":        "",
 	}
 	got := map[string]any{
 		"Env":            cfg.Env,
@@ -225,6 +228,7 @@ func checkEdgeDefaults(t *testing.T, cfg *Config) {
 		"DatabaseURL":    cfg.DatabaseURL,
 		"TrustedProxies": cfg.TrustedProxies,
 		"EdgeTokenTTL":   cfg.EdgeTokenTTL,
+		"LogFile":        cfg.LogFile,
 	}
 	for key, wantVal := range want {
 		if got[key] != wantVal {
@@ -258,7 +262,8 @@ func TestLoadFromFlagPrecedence(t *testing.T) {
 	}
 }
 
-// 16 个键都要真正接到环境变量上：漏接一个，现场覆盖就会失效。
+// 全部键都要真正接到环境变量上：漏接一个，现场覆盖就会失效。
+// 日志落盘键按角色区分（EDGE_LOG_FILE / CENTER_LOG_FILE），下面分别验证。
 func TestLoadEveryEnvKey(t *testing.T) {
 	clearConfigEnv(t)
 	t.Setenv("ENV", "production")
@@ -277,6 +282,9 @@ func TestLoadEveryEnvKey(t *testing.T) {
 	t.Setenv("EDGE_ADMIN_USERNAME", "admin")
 	t.Setenv("EDGE_ADMIN_PASSWORD", "pw")
 	t.Setenv("EDGE_BOOTSTRAP_DISABLE", "1")
+	t.Setenv("EDGE_LOGIN_ALLOWED_CIDRS", "10.0.0.0/8, 192.168.30.0/24")
+	t.Setenv("CENTER_LOG_FILE", "/var/log/igh-center")
+	t.Setenv("EDGE_LOG_FILE", "/var/log/igh-edge")
 
 	cfg, err := Load("", RoleCenter)
 	if err != nil {
@@ -310,16 +318,35 @@ func TestLoadEveryEnvKey(t *testing.T) {
 			t.Errorf("%s 未从环境变量生效：got %v, want %v", c.key, c.got, c.want)
 		}
 	}
+
+	// 切片键不能用 != 比较，单独断言；值必须已按逗号拆分并去空白。
+	if got := strings.Join(cfg.EdgeLoginAllowedCIDRs, ","); got != "10.0.0.0/8,192.168.30.0/24" {
+		t.Errorf("EDGE_LOGIN_ALLOWED_CIDRS 未从环境变量生效：got %v", cfg.EdgeLoginAllowedCIDRs)
+	}
+
+	// 中心端只认 CENTER_LOG_FILE；EDGE_LOG_FILE 同时存在也不得串键。
+	if cfg.LogFile != "/var/log/igh-center" {
+		t.Errorf("CENTER_LOG_FILE 未生效：LogFile = %q", cfg.LogFile)
+	}
+
+	// 边端反过来只认 EDGE_LOG_FILE。
+	edgeCfg, err := Load("", RoleEdge)
+	if err != nil {
+		t.Fatalf("Load(RoleEdge): %v", err)
+	}
+	if edgeCfg.LogFile != "/var/log/igh-edge" {
+		t.Errorf("EDGE_LOG_FILE 未生效：LogFile = %q", edgeCfg.LogFile)
+	}
 }
 
-// knownEnvKeys 必须恰好是现有的 17 个键，多一个少一个都说明覆盖清单漂移。
+// knownEnvKeys 必须恰好是现有的 19 个键，多一个少一个都说明覆盖清单漂移。
 func TestKnownEnvKeysCoverage(t *testing.T) {
 	want := []string{
 		"ENV", "PORT", "JWT_SECRET", "DATABASE_URL", "DATABASE_PATH",
 		"AUTO_MIGRATE", "TRUSTED_PROXIES", "EDGE_TOKEN_TTL", "UI_DIR",
 		"EDGE_ID", "CENTER_URL", "CENTER_TOKEN", "SYNC_INTERVAL",
 		"EDGE_ADMIN_USERNAME", "EDGE_ADMIN_PASSWORD", "EDGE_BOOTSTRAP_DISABLE",
-		"EDGE_LOGIN_ALLOWED_CIDRS",
+		"EDGE_LOGIN_ALLOWED_CIDRS", "EDGE_LOG_FILE", "CENTER_LOG_FILE",
 	}
 	if len(knownEnvKeys) != len(want) {
 		t.Fatalf("knownEnvKeys 有 %d 个，want %d", len(knownEnvKeys), len(want))

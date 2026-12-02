@@ -54,8 +54,10 @@ const (
 	defaultUIDir             = "web/dist"
 )
 
-// knownEnvKeys 是允许从环境变量覆盖的全部键，与 YAML 键一一对应。
-// 测试会断言这里恰好是 17 个键，防止漏接或私自扩张。
+// knownEnvKeys 是允许从环境变量覆盖的全部键，与 YAML 键一一对应
+// （日志落盘键除外：EDGE_LOG_FILE / CENTER_LOG_FILE 只走环境变量，
+// 因为服务模式下的日志目录是主机属性，不随业务配置发布）。
+// 测试会断言这里恰好是 19 个键，防止漏接或私自扩张。
 var knownEnvKeys = []string{
 	"ENV",
 	"PORT",
@@ -74,6 +76,8 @@ var knownEnvKeys = []string{
 	"EDGE_ADMIN_PASSWORD",
 	"EDGE_BOOTSTRAP_DISABLE",
 	"EDGE_LOGIN_ALLOWED_CIDRS",
+	"EDGE_LOG_FILE",
+	"CENTER_LOG_FILE",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -108,6 +112,14 @@ type Config struct {
 	// 泄露，没有 IP 限制就意味着车间里任何一台能访问 8081 的机器都能登录。
 	// 非法 CIDR 在 Validate 阶段被拒绝，配置写坏必须启动即失败。
 	EdgeLoginAllowedCIDRs []string
+
+	// LogFile 是日志落盘目录，空 = 仅 stdout（开发默认）。
+	//
+	// 由角色各自的键填充：边端 EDGE_LOG_FILE、中心端 CENTER_LOG_FILE。
+	// 只接受「目录」这一定义：文件名由服务按角色与当天日期生成
+	// （edge-2026-12-02.log / center-2026-12-02.log），避免运维在配置里
+	// 写死文件名、跨日被覆盖。目录不可用时由启动流程报错拒绝启动。
+	LogFile string
 }
 
 // fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
@@ -344,6 +356,15 @@ func (c *Config) applyEnv() (bool, error) {
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
 		c.EdgeLoginAllowedCIDRs = splitCIDRList(v)
 		applied = true
+	}
+
+	// 日志落盘目录按角色取值：中心端不读 EDGE_LOG_FILE，边端也不读
+	// CENTER_LOG_FILE，避免同一台机器上两套服务互相串用日志目录。
+	switch c.Role {
+	case RoleEdge:
+		setStr("EDGE_LOG_FILE", &c.LogFile)
+	case RoleCenter:
+		setStr("CENTER_LOG_FILE", &c.LogFile)
 	}
 
 	if v := os.Getenv("PORT"); v != "" {

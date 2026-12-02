@@ -14,6 +14,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/app"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
 
 	"entgo.io/ent/dialect"
@@ -230,8 +231,8 @@ func main() {
 		// 配置非法必须启动即退出：带病运行会绑定端口并对外提供半残服务。
 		log.Fatalf("❌ 配置加载失败: %v", err)
 	}
-	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
-	log.Printf("🔧 配置来源: %s", cfg.Source)
+	// 启动日志从 run 内输出：日志落盘在 run 开头装配，配置来源这一行
+	// 必须写进当天文件，服务模式下才看得到。
 
 	// 信号 → ctx。服务模式下由 SCM 的 Stop 取消同一个 ctx，
 	// 本地进程与服务的停机路径不会分叉。
@@ -244,17 +245,24 @@ func main() {
 	}); handled {
 		if svcErr != nil {
 			log.Printf("❌ 服务模式退出: %v", svcErr)
+			logging.Close()
 			os.Exit(1)
 		}
 		log.Println("✅ Server stopped")
+		logging.Close()
 		return
 	}
 
 	if err := run(ctx, cfg); err != nil {
-		log.Fatalf("❌ %v", err)
+		// 不能 log.Fatalf：直接 os.Exit 会在文件日志关闭前丢掉了关闭动作；
+		// 显式关闭后再退出，保证失败原因落盘。
+		log.Printf("❌ %v", err)
+		logging.Close()
+		os.Exit(1)
 	}
 
 	log.Println("✅ Server stopped")
+	logging.Close()
 }
 
 // run 完成中心端的初始化，并阻塞到 ctx 取消或启动失败。
@@ -263,6 +271,22 @@ func main() {
 // 本函数不注册服务、不读信号，普通进程即可验证初始化顺序、资源释放与
 // 优雅停机；SCM 集成留给下一批。
 func run(ctx context.Context, cfg *config.Config) error {
+	// 服务模式（Windows SCM）下 stdout 不可见，现场没有任何可留存的日志。
+	// 配置了 CENTER_LOG_FILE 目录时，标准库日志同时写 stdout 与按天文件；
+	// 未配置时保持仅 stdout，开发行为不变。必须放在任何运行期日志之前，
+	// 目录不可用时按启动失败处理，而不是跑起来后静默丢日志。
+	logCloser, err := logging.Setup(cfg.LogFile, "center")
+	if err != nil {
+		return fmt.Errorf("CENTER_LOG_FILE 初始化失败: %w", err)
+	}
+	// 不在这里 defer Close：run 返回后 main 还要打印启动失败原因或
+	// "Server stopped"，提前关闭会让这些最后日志丢失。main 在写完后调用
+	// logging.Close()；logCloser 仅用于确认已启用（保留返回值语义）。
+	_ = logCloser
+
+	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
+	log.Printf("🔧 配置来源: %s", cfg.Source)
+
 	// 连接数据库（含连接池与指数退避重试）。
 	// 连接失败即返回错误（由 main 转成非零退出码）；AUTO_MIGRATE 的 DDL
 	// 严格排在建连成功之后。
