@@ -8,6 +8,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,6 +36,47 @@ var configFlag = flag.String("config", "", "YAML 配置文件路径（未指定�
 // loadConfig 抽出启动配置装配，便于在测试中验证 -config/CONFIG_FILE 的优先级。
 func loadConfig(flagValue string) (*config.Config, error) {
 	return config.LoadFromFlag(flagValue, config.RoleEdge)
+}
+
+// dataDirForDatabasePath 从 DATABASE_PATH 推出密码等本地文件的落盘目录。
+//
+// DATABASE_PATH 直接交给 sql.Open("sqlite", ...)，modernc 驱动既接受普通文件
+// 路径，也接受 SQLite URI：file: 前缀与 ? 之后的驱动参数（如 _pragma=...）。
+// 直接 filepath.Dir 原始串会把 "file:edge.db?_pragma=..." 解析成名为 "file:"
+// 的目录，密码文件就会写到错误位置。因此先剥掉 file: 前缀和查询串再取目录。
+//
+// 内存库没有可落盘的目录，返回空串；调用方据此提示改用 reset-password，
+// 而不是静默生成一个永远不会被看到的密码。
+func dataDirForDatabasePath(dbPath string) string {
+	p := strings.TrimSpace(dbPath)
+
+	// 驱动解析 DSN 时同样先找 '?'（无论有没有 file: 前缀），所以查询串
+	// 必须无条件剥掉，否则目录名会带着参数一起被当成路径。
+	query := ""
+	if i := strings.IndexByte(p, '?'); i >= 0 {
+		query = p[i+1:]
+		p = p[:i]
+	}
+	p = strings.TrimPrefix(p, "file:")
+
+	// file::memory:?cache=shared 剥离后是 ":memory:"，
+	// 与裸 :memory: 一样没有任何磁盘目录。
+	// 命名内存库（file:memdb1?mode=memory&cache=shared）文件名不是 :memory:，
+	// 只能靠查询串里的 mode=memory 判断；否则会把密码写进当前目录。
+	if p == "" || p == ":memory:" || hasMemoryMode(query) {
+		return ""
+	}
+	return filepath.Dir(p)
+}
+
+// hasMemoryMode 判断 SQLite URI 查询串是否显式声明了 mode=memory。
+func hasMemoryMode(query string) bool {
+	for _, part := range strings.Split(query, "&") {
+		if strings.TrimSpace(part) == "mode=memory" {
+			return true
+		}
+	}
+	return false
 }
 
 // serviceAction 是 -service 子命令：install|uninstall|status|run。
@@ -179,10 +222,15 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 初始化只在 users 表为空时生效，二次启动不新增、不覆盖。
 	// 密码来源仅两处：EDGE_ADMIN_PASSWORD，或 service 用 crypto/rand 生成；
 	// 仓库里没有任何写死的边端默认密码。
+	//
+	// 自动生成的密码写入数据库同目录的 initial-admin-password.txt，而不是打印
+	// 到日志：边端常以 Windows 服务运行，控制台不可见，日志又可能被采集器吞掉。
 	bootstrap, err := service.EnsureBootstrapAdmin(ctx, client, service.BootstrapAdminConfig{
 		Username: cfg.EdgeAdminUsername,
 		Password: cfg.EdgeAdminPassword,
 		Disabled: cfg.EdgeBootstrapDisable,
+		// DATABASE_PATH 可能是 file: URI 或带 ?_pragma 参数，不能直接取 Dir。
+		DataDir: dataDirForDatabasePath(dbPath),
 	})
 	if err != nil {
 		// 配置错误或建号失败都应启动即退出：静默继续会让现场面对一个
@@ -195,9 +243,25 @@ func run(ctx context.Context, cfg *config.Config) error {
 			"所有工位写接口将返回 401；请用 cmd/edge-user 预置账号后再投入生产。")
 	case bootstrap.Created && bootstrap.GeneratedPassword != "":
 		log.Printf("⚠️  首次启动已创建边端管理员 %q。", bootstrap.Username)
-		log.Printf("⚠️  一次性临时密码（仅显示这一次）：%s", bootstrap.GeneratedPassword)
-		log.Println("⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置，" +
-			"不要沿用随机生成的初始值。")
+		// 只打印路径，绝不打印密码：日志会进采集器、会被转发、会长期留存。
+		switch {
+		case bootstrap.PasswordFileWritten:
+			log.Printf("⚠️  一次性临时密码已写入（仅此一份）：%s", bootstrap.PasswordFilePath)
+			log.Println("⚠️  读取并转存密码后请立即删除该文件；" +
+				"生产必须修改初始密码：用 cmd/edge-user reset-password 重置，" +
+				"不要沿用随机生成的初始值。")
+		case bootstrap.PasswordFilePath == "":
+			// 内存库等没有磁盘目录的情形：密码既没落盘也不能进日志，
+			// 只能明确告诉运维改用 reset-password，而不是留一个「密码在哪」的谜。
+			log.Println("⚠️  无法落盘初始密码（DATABASE_PATH 没有文件目录）；" +
+				"本次生成的密码不会出现在任何日志里。" +
+				"请用 cmd/edge-user reset-password 重置管理员密码。")
+		default:
+			log.Printf("⚠️  数据目录中已存在 %s，本次未覆盖（其中可能是旧密码）。",
+				bootstrap.PasswordFilePath)
+			log.Println("⚠️  请用 cmd/edge-user reset-password 重置管理员密码。" +
+				"本次生成的初始密码不会出现在任何日志里。")
+		}
 	case bootstrap.Created:
 		log.Printf("⚠️  首次启动已按 EDGE_ADMIN_USERNAME/EDGE_ADMIN_PASSWORD 创建边端管理员 %q。", bootstrap.Username)
 		log.Println("⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置。" +

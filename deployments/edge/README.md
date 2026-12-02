@@ -94,7 +94,8 @@ CENTER_TOKEN=<line-01 的 token>
 SYNC_INTERVAL=5m
 
 # 首次启动初始管理员（users 表为空时生效）。不设密码则生成随机密码，
-# 并只在首次启动日志里显示一次。生产必须在首次登录后重置。
+# 密码写入容器内 /data/initial-admin-password.txt，日志只打印该路径。
+# 生产必须在首次登录后重置。
 EDGE_ADMIN_USERNAME=edgeadmin
 # EDGE_ADMIN_PASSWORD=<至少 8 位；也可留空自动生成>
 ```
@@ -105,13 +106,22 @@ EDGE_ADMIN_USERNAME=edgeadmin
 密码哈希与 Center 同算法但不会经网络下发。首次启动时：
 
 - 设置了 `EDGE_ADMIN_USERNAME` / `EDGE_ADMIN_PASSWORD` → 创建一个 admin；
-- 只设用户名或都不设 → 生成 20 位随机密码，**只在日志里出现一次**；
+- 只设用户名或都不设 → 生成 20 位随机密码，写入容器内
+  `/data/initial-admin-password.txt`（POSIX 上权限 0600；Windows 宿主机上由
+  挂载目录 ACL 决定，需现场收紧），**日志只打印该路径，不打印密码本身**；
 - 库中已有账号 → 不新增、不覆盖；
 - `EDGE_BOOTSTRAP_DISABLE=1` → 跳过建号；空库时日志会打印「所有写接口 401」的高危告警。
 
 ```bash
-docker-compose logs edge-server | grep -A2 "首次启动"
+# 日志只给出密码文件路径；密码本身不进日志，grep 日志取不到密码
+docker-compose logs edge-server | grep "initial-admin-password.txt"
+
+# 读取一次性密码：默认 compose 里 /data 是命名卷 edge-data；
+# 若按下方多边端样例挂载了 ./data:/data，也可直接在宿主机读 ./data/initial-admin-password.txt
+docker-compose exec edge-server cat /data/initial-admin-password.txt
 ```
+
+读取并转存后请立即删除该文件（`docker-compose exec edge-server rm /data/initial-admin-password.txt`）。
 
 生产必须立即修改初始密码，并改用 `cmd/edge-user` 维护账号：
 

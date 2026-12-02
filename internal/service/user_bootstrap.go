@@ -3,8 +3,12 @@ package service
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
@@ -24,8 +28,11 @@ const (
 )
 
 // 生成密码的字符集刻意去掉 0/O、1/l/I 等易混淆字符：
-// 这个密码只出现在一次日志里，现场往往靠人眼抄写到工位机。
+// 这个密码会出现在一次日志和落盘文件里，现场往往靠人眼抄写到工位机。
 const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+
+// InitialAdminPasswordFileName 是自动生成的初始管理员密码的落盘文件名。
+const InitialAdminPasswordFileName = "initial-admin-password.txt"
 
 // BootstrapAdminConfig 控制首次启动的初始管理员创建。
 //
@@ -35,17 +42,30 @@ type BootstrapAdminConfig struct {
 	Username string
 	Password string
 	Disabled bool
+
+	// DataDir 是边端数据目录（通常为 SQLite 文件所在目录）。
+	// 自动生成密码时，建号成功后把密码写入该目录下的
+	// initial-admin-password.txt；为空则不落盘。由 EDGE_ADMIN_PASSWORD
+	// 提供密码时同样不落盘：运维已经掌握该值，多一份明文只会扩大暴露面。
+	DataDir string
 }
 
 // BootstrapAdminResult 描述本次初始化的结果。
 //
-// GeneratedPassword 只用于调用方打印一次；它绝不入库、不写文件。
+// GeneratedPassword 只供调用方判断密码是否自动生成；日志不得打印它，
+// 落盘后的读取入口是 PasswordFilePath。密码绝不入库。
 type BootstrapAdminResult struct {
 	Created           bool
 	Skipped           bool
 	UserCount         int
 	Username          string
 	GeneratedPassword string
+	// PasswordFilePath 是自动生成密码的落盘路径；未落盘时为空。
+	PasswordFilePath string
+	// PasswordFileWritten 表示本次调用是否真的写出了密码文件。
+	// 文件已存在时为 false：里面的内容不是本次生成的密码，调用方必须
+	// 提示运维改用 reset-password，而不是把该路径当作可用凭据。
+	PasswordFileWritten bool
 }
 
 // CountUsers 返回本地用户数，供启动流程判断是否为空库。
@@ -113,8 +133,49 @@ func EnsureBootstrapAdmin(ctx context.Context, client *ent.Client, cfg Bootstrap
 	res.Username = username
 	if generated {
 		res.GeneratedPassword = password
+		// 建号成功后再落盘：先写文件再建号，一旦建号失败就会留下一份
+		// 与库中账号对不上的密码，后续启动也不会覆盖它。
+		if cfg.DataDir != "" {
+			path, written, err := WriteInitialAdminPassword(cfg.DataDir, password)
+			if err != nil {
+				return nil, fmt.Errorf("初始管理员已创建 %q，但初始密码落盘失败: %w", username, err)
+			}
+			res.PasswordFilePath = path
+			res.PasswordFileWritten = written
+		}
 	}
 	return res, nil
+}
+
+// WriteInitialAdminPassword 把自动生成的初始密码写入 dir/initial-admin-password.txt。
+//
+// 用 O_EXCL 而不是先 Stat 再写：并发启动或文件恰好已存在时，也不会有任何一方
+// 静默覆盖既有记录。文件已存在时返回 written=false 与既有路径 —— 那说明上一次
+// 首次启动已经落过盘，覆盖会让运维手里那份凭据失效。
+// 权限取 0600：POSIX 上仅属主可读；Windows 由安装目录 ACL 进一步约束。
+func WriteInitialAdminPassword(dir, password string) (path string, written bool, err error) {
+	path = filepath.Join(dir, InitialAdminPasswordFileName)
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return path, false, nil
+	}
+	if err != nil {
+		return path, false, fmt.Errorf("打开初始密码文件失败: %w", err)
+	}
+
+	if _, err := io.WriteString(f, password+"\n"); err != nil {
+		_ = f.Close()
+		// 半截文件必须删掉：留着会让下一次调用误以为「已存在」，
+		// 而内容并不是完整密码。
+		_ = os.Remove(path)
+		return path, false, fmt.Errorf("写入初始密码文件失败: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return path, false, fmt.Errorf("写入初始密码文件失败: %w", err)
+	}
+	return path, true, nil
 }
 
 // GeneratePassword 生成指定长度的随机密码。

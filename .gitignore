@@ -15,5 +15,8 @@ edge*.db
 *.db-wal
 *.db-shm
 
+# 首启自动生成的初始管理员密码：明文，绝不能入库
+initial-admin-password.txt
+
 # 交付文档与截图：体积大、随交付批次变化，不入库
 docs/delivery/

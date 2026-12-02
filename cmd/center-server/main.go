@@ -84,12 +84,21 @@ func openPool(driverName, dsn string, cfg poolConfig) (*sql.DB, error) {
 }
 
 // connectWithRetry 执行 try，失败后按 base 指数退避：8 次重试，共 9 次尝试。
-// 成功返回 nil；全部失败返回最后一次尝试的错误。sleep 可注入，测试无需真实等待。
-func connectWithRetry(base time.Duration, sleep func(time.Duration), try func() error) error {
+// 成功返回 nil；全部失败返回最后一次尝试的错误。
+//
+// retrySleep 可注入，测试无需真实等待；生产用 sleepWithContext，退避等待
+// 同样可被 ctx 打断 —— 否则停机会先站完最长 128s 的一次退避。
+// ctx 取消后立即返回 context.Canceled，且不再发起新的连接尝试。
+func connectWithRetry(ctx context.Context, base time.Duration, retrySleep func(context.Context, time.Duration) error, try func() error) error {
 	var lastErr error
 	for attempt := 0; attempt <= maxConnectRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if attempt > 0 {
-			sleep(base << (attempt - 1))
+			if err := retrySleep(ctx, base<<(attempt-1)); err != nil {
+				return err
+			}
 		}
 		if lastErr = try(); lastErr == nil {
 			return nil
@@ -102,24 +111,37 @@ func connectWithRetry(base time.Duration, sleep func(time.Duration), try func() 
 	return lastErr
 }
 
+// sleepWithContext 等待 d，但 ctx 取消时立即返回其错误。
+// 退避与 ping 共用同一个 ctx：Stop 一旦下达，进程不再有任何「等完再退出」的路径。
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // openCenterDB 建立中心端 PostgreSQL 连接：先按池参数打开，再带指数退避
 // 验证连通性，最后包装为 ent 客户端。
 //
 // 不能用 ent.Open 代替：它只做 sql.Open（仅解析 DSN）就返回，既无法设置池参数，
 // 也感知不到「库还没起来」——进程会带着一个从未成功建立的连接继续启动。
-func openCenterDB(dsn string, base time.Duration, sleep func(time.Duration)) (*ent.Client, error) {
+func openCenterDB(ctx context.Context, dsn string, base time.Duration, retrySleep func(context.Context, time.Duration) error) (*ent.Client, error) {
 	db, err := openPool("postgres", dsn, centerPoolConfig())
 	if err != nil {
 		return nil, fmt.Errorf("解析 DATABASE_URL 失败: %w", err)
 	}
 
-	err = connectWithRetry(base, sleep, func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), dbConnectTimeout)
+	err = connectWithRetry(ctx, base, retrySleep, func() error {
+		pingCtx, cancel := context.WithTimeout(ctx, dbConnectTimeout)
 		defer cancel()
-		return db.PingContext(ctx)
+		return db.PingContext(pingCtx)
 	})
 	if err != nil {
-		// 重试已穷尽：先关闭池，避免进程退出前泄漏连接。
+		// 重试已穷尽或被取消：先关闭池，避免进程退出前泄漏连接。
 		_ = db.Close()
 		return nil, fmt.Errorf("Failed connecting to database（共 %d 次尝试）: %w",
 			maxConnectRetries+1, err)
@@ -134,8 +156,8 @@ func openCenterDB(dsn string, base time.Duration, sleep func(time.Duration)) (*e
 //
 // env 显式传入而不是内部读环境变量：ENV 可能来自 YAML 配置文件，
 // 生产环境的迁移闸门必须看到配置文件里的值，而不是只有进程环境。
-func initDatabase(dsn string, base time.Duration, sleep func(time.Duration), autoMigrate bool, env string) (*ent.Client, error) {
-	client, err := openCenterDB(dsn, base, sleep)
+func initDatabase(ctx context.Context, dsn string, base time.Duration, retrySleep func(context.Context, time.Duration) error, autoMigrate bool, env string) (*ent.Client, error) {
+	client, err := openCenterDB(ctx, dsn, base, retrySleep)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +266,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 连接数据库（含连接池与指数退避重试）。
 	// 连接失败即返回错误（由 main 转成非零退出码）；AUTO_MIGRATE 的 DDL
 	// 严格排在建连成功之后。
-	client, err := initDatabase(cfg.DatabaseURL, connectRetryBase, time.Sleep,
+	client, err := initDatabase(ctx, cfg.DatabaseURL, connectRetryBase, sleepWithContext,
 		cfg.AutoMigrate, cfg.Env)
 	if err != nil {
 		return err

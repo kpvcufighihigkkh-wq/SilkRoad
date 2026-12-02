@@ -172,8 +172,9 @@ func TestConnectWithRetryExhaustsAttempts(t *testing.T) {
 	attempts := 0
 	sentinel := errors.New("boom")
 
-	err := connectWithRetry(base, func(d time.Duration) {
+	err := connectWithRetry(context.Background(), base, func(_ context.Context, d time.Duration) error {
 		sleeps = append(sleeps, d)
+		return nil
 	}, func() error {
 		attempts++
 		return fmt.Errorf("attempt %d: %w", attempts, sentinel)
@@ -206,8 +207,9 @@ func TestConnectWithRetryStopsOnSuccess(t *testing.T) {
 	var sleeps []time.Duration
 	calls := 0
 
-	err := connectWithRetry(5*time.Millisecond, func(d time.Duration) {
+	err := connectWithRetry(context.Background(), 5*time.Millisecond, func(_ context.Context, d time.Duration) error {
 		sleeps = append(sleeps, d)
+		return nil
 	}, func() error {
 		calls++
 		if calls < 3 {
@@ -239,8 +241,9 @@ func TestOpenCenterDBRetriesUnreachableDSN(t *testing.T) {
 	const base = time.Millisecond
 	var sleeps []time.Duration
 
-	client, err := openCenterDB(unreachableDSN, base, func(d time.Duration) {
+	client, err := openCenterDB(context.Background(), unreachableDSN, base, func(_ context.Context, d time.Duration) error {
 		sleeps = append(sleeps, d)
+		return nil
 	})
 
 	if err == nil {
@@ -271,8 +274,9 @@ func TestOpenCenterDBRetriesUnreachableDSN(t *testing.T) {
 // 即证明「连接成功后才迁移」这道闸门有效。
 func TestInitDatabaseSkipsMigrationWhenConnectFails(t *testing.T) {
 	var sleeps int
-	client, err := initDatabase(unreachableDSN, time.Millisecond, func(time.Duration) {
+	client, err := initDatabase(context.Background(), unreachableDSN, time.Millisecond, func(context.Context, time.Duration) error {
 		sleeps++
+		return nil
 	}, true, "development")
 
 	if err == nil {
@@ -286,5 +290,66 @@ func TestInitDatabaseSkipsMigrationWhenConnectFails(t *testing.T) {
 	}
 	if sleeps != maxConnectRetries {
 		t.Fatalf("退避次数 = %d, want %d", sleeps, maxConnectRetries)
+	}
+}
+
+// ctx 已取消时不得再发起连接尝试，必须立即返回 context.Canceled。
+// 服务停止（SCM Stop / Ctrl+C）时不能先站完整个 4 分钟退避窗口。
+func TestConnectWithRetryCancelledContextReturnsImmediately(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	calls := 0
+	start := time.Now()
+	err := connectWithRetry(ctx, time.Hour, sleepWithContext, func() error {
+		calls++
+		return errors.New("不应被调用")
+	})
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if calls != 0 {
+		t.Fatalf("ctx 已取消时仍发起了 %d 次尝试", calls)
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("ctx 已取消时耗时 %s，want <1s", elapsed)
+	}
+}
+
+// 退避等待中途取消也必须立即返回：真实场景里 base 是 1s 起的指数退避，
+// 最长一次等待 128s，取消不能等它睡完。
+func TestConnectWithRetryCancelDuringBackoff(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
+
+	start := time.Now()
+	err := connectWithRetry(ctx, time.Hour, sleepWithContext, func() error {
+		return errors.New("库还不可达")
+	})
+	elapsed := time.Since(start)
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if elapsed >= time.Second {
+		t.Fatalf("退避中取消耗时 %s，want <1s", elapsed)
+	}
+}
+
+// 未取消时 sleepWithContext 必须真的等满时长，否则退避语义被悄悄破坏。
+func TestSleepWithContextWaits(t *testing.T) {
+	start := time.Now()
+	if err := sleepWithContext(context.Background(), 20*time.Millisecond); err != nil {
+		t.Fatalf("sleepWithContext = %v, want nil", err)
+	}
+	if elapsed := time.Since(start); elapsed < 20*time.Millisecond {
+		t.Fatalf("仅等待 %s，want >= 20ms", elapsed)
 	}
 }

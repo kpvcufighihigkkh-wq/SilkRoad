@@ -207,18 +207,40 @@ curl http://localhost:8081/health
 | `EDGE_ADMIN_PASSWORD` | 密码，至少 8 位；不设置则生成 20 位随机密码 |
 | `EDGE_BOOTSTRAP_DISABLE` | 设为 `1` 时跳过建号（账号由外部预置） |
 
-生成的随机密码**只在首次启动日志里出现一次**：
+自动生成的随机密码**写入数据库同目录的 `initial-admin-password.txt`**
+（POSIX 上权限 0600），日志只打印文件路径，不再打印密码本身：
 
 ```
 ⚠️  首次启动已创建边端管理员 "edgeadmin"。
-⚠️  一次性临时密码（仅显示这一次）：<20 位随机密码>
-⚠️  生产必须修改该初始密码：用 cmd/edge-user reset-password 重置。
+⚠️  一次性临时密码已写入（仅此一份）：<DATABASE_PATH 所在目录>/initial-admin-password.txt
+⚠️  读取并转存密码后请立即删除该文件；生产必须修改初始密码：用 cmd/edge-user reset-password 重置。
 ```
+
+`0600` 是 **POSIX 语义**：仅属主可读写。Windows 没有 POSIX 权限位，
+`os.OpenFile` 的 mode 参数会被忽略，文件直接**继承所在目录的 ACL** ——
+以 LocalSystem 运行的服务默认只有管理员/系统可读，但若安装目录被放宽
+（例如直接放在 `D:\` 根目录），密码文件也会跟着对普通用户可读。
+Windows 部署时请现场收紧数据目录权限，例如：
+
+```bat
+REM 去掉继承来的 ACE，只保留 SYSTEM 与本机管理员（按现场服务账户调整）
+icacls D:\igh-edge\data /inheritance:r /grant "SYSTEM:(OI)(CI)F" /grant "Administrators:(OI)(CI)F"
+```
+
+密码落盘而不是打日志，是因为边端常以 Windows 服务运行（见下文 SCM 托管），
+控制台不可见，日志又可能被采集器转发、长期留存。落盘规则：
+
+| 情形 | 行为 |
+|---|---|
+| 自动生成密码 + 本次首次建号 | 写入 `initial-admin-password.txt`，日志只打印路径 |
+| `initial-admin-password.txt` 已存在 | 不覆盖，保留既有记录（路径仍会在日志中给出） |
+| 管理员已存在（非空库） | 不建号、不写文件 |
+| 密码来自 `EDGE_ADMIN_PASSWORD` | 不落盘 —— 运维已掌握该值，多一份明文只会扩大暴露面 |
 
 - 二次启动不会新增、不会覆盖任何账号；非空库完全不动。
 - `EDGE_BOOTSTRAP_DISABLE=1` 且空库时，进程仍会启动，但日志打印高危告警：
   所有工位写接口都会返回 401。
-- 初始密码泄露或日志被采集器吞掉时，用 `cmd/edge-user reset-password` 重置。
+- 密码文件丢失或日志被采集器吞掉时，用 `cmd/edge-user reset-password` 重置。
 
 ### 账号运维：cmd/edge-user
 
@@ -762,6 +784,51 @@ sudo systemctl enable edge-server
 sudo systemctl start edge-server
 sudo systemctl status edge-server
 ```
+
+### 1.1 Windows 服务（SCM）托管
+
+Windows 现场无需 NSSM：`edge-server.exe` 内置 SCM 托管，由 SCM 拉起时自动进入
+服务模式，SCM 的 Stop 与前台 Ctrl+C 走同一条优雅停机路径。
+
+**默认只预演，不改动主机。** `-service` 只打印将执行的 `sc.exe` 命令；
+只有额外加 `-service-exec` 才会真正调用 `sc.exe`：
+
+```bat
+REM 1. 先预演：打印 install 的完整命令序列（create / description / failure / start）
+edge-server.exe -service install
+
+REM 2. 确认无误后，在管理员 PowerShell/CMD 中真正执行
+edge-server.exe -service install -service-exec
+
+REM 查询服务状态（同样默认预演）
+edge-server.exe -service status
+edge-server.exe -service status -service-exec
+
+REM 卸载：先 stop 再 delete
+edge-server.exe -service uninstall -service-exec
+```
+
+`igh-center`（`center-server.exe`）的服务名是 `igh-center`，用法完全相同。
+
+**风险与前置条件：**
+
+- **默认预演是安全边界**：误敲一次 `install` 不会碰注册表/SCM。反过来，
+  带 `-service-exec` 的 install/uninstall 需要管理员权限，会真实写入 SCM
+  （即注册表 `HKLM\SYSTEM\CurrentControlSet\Services\igh-edge`）并设为自启，
+  失败重启策略为 5s/10s/30s；请先在非生产机验证。
+- **服务的工作目录是 `System32`，不是安装目录**：`DATABASE_PATH`、`CONFIG_FILE`
+  等路径必须写绝对路径（例如 `DATABASE_PATH=D:\igh-edge\data\edge.db`），
+  否则服务会在系统目录下建库/找不到配置。
+- **服务读不到交互式会话的环境变量**：`CENTER_TOKEN`、`JWT_SECRET` 等请写进
+  YAML 配置文件（`-config D:\igh-edge\config.yaml`，绝对路径）或系统级环境变量，
+  不要依赖当前终端里临时 `set` 的值。
+- **服务账户**：`sc.exe create` 未指定 `obj=` 时以 LocalSystem 运行，数据库与
+  配置目录需保证该账户可读写；`sc.exe create` 本身也无法在命令行里传配置参数，
+  服务启动时按上述绝对路径/环境变量取配置。
+- `-service run` 没有 `sc.exe` 计划：它由 SCM 或前台直接启动进程时内部使用，
+  不要手工传给 `-service`。
+- 卸载用 `sc.exe stop` + `sc.exe delete`；stop 失败（服务本就没在跑）不会阻断
+  delete，输出里会有警告。
 
 ### 2. 日志管理
 

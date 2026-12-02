@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +19,7 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/service"
 	_ "modernc.org/sqlite"
 )
 
@@ -146,5 +150,60 @@ func TestRun_CancelsGracefullyAndReleasesSQLite(t *testing.T) {
 	runEdgeAndCancel(t, edgeRunTestConfig(freeTCPPort(t), dbPath))
 	if n := countUsers(t, dbPath); n != 1 {
 		t.Fatalf("二次运行后账号数 = %d, want 1（不得重复建号）", n)
+	}
+}
+
+// 端到端守住 task 1 的接线：run 必须把数据目录传给 bootstrap，
+// 自动生成的初始密码落在数据库同目录，而不是只停留在 service 单测里。
+func TestRun_WritesGeneratedPasswordFileIntoDataDir(t *testing.T) {
+	dir := t.TempDir()
+	cfg := edgeRunTestConfig(freeTCPPort(t), filepath.Join(dir, "edge.db"))
+	cfg.EdgeAdminPassword = "" // 未提供密码 → 自动生成并落盘
+
+	runEdgeAndCancel(t, cfg)
+
+	path := filepath.Join(dir, service.InitialAdminPasswordFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("初始密码文件未写入数据目录: %v", err)
+	}
+	if got := strings.TrimSpace(string(data)); len(got) != service.BootstrapPasswordLength {
+		t.Fatalf("文件中的密码长度 = %d, want %d", len(got), service.BootstrapPasswordLength)
+	}
+}
+
+// 自动生成密码并落盘时，日志只能出现文件路径，绝不能出现密码本身。
+// 边端常以 Windows 服务运行，日志会被采集器转发并长期留存；密码一旦进日志，
+// 落盘带来的「只此一份」就形同虚设。用仓库内已有的 log.SetOutput 捕获手法
+// 对真实 run 路径做断言，而不是只测 service 层。
+func TestRun_GeneratedPasswordNeverAppearsInLog(t *testing.T) {
+	dir := t.TempDir()
+	cfg := edgeRunTestConfig(freeTCPPort(t), filepath.Join(dir, "edge.db"))
+	cfg.EdgeAdminPassword = "" // 触发自动生成 + 落盘
+
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	runEdgeAndCancel(t, cfg)
+
+	// run 已返回，日志 goroutine 不会再写入，可安全读取。
+	logs := buf.String()
+
+	path := filepath.Join(dir, service.InitialAdminPasswordFileName)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("初始密码文件未写入数据目录: %v", err)
+	}
+	password := strings.TrimSpace(string(data))
+	if password == "" {
+		t.Fatal("初始密码文件为空")
+	}
+
+	if strings.Contains(logs, password) {
+		t.Fatalf("日志中出现了自动生成的初始密码 %q:\n%s", password, logs)
+	}
+	if !strings.Contains(logs, path) {
+		t.Fatalf("日志未给出密码文件路径 %q:\n%s", path, logs)
 	}
 }
