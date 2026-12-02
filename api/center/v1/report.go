@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"net/http"
@@ -53,6 +54,12 @@ func (h *ReportHandler) QualityDistribution(c *gin.Context) {
 		return
 	}
 
+	if wantsCSV(c) {
+		respondCSV(c, "quality-distribution", func(w *csv.Writer) error {
+			return writeQualityCSV(w, resp)
+		})
+		return
+	}
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
@@ -78,6 +85,12 @@ func (h *ReportHandler) MachineOperator(c *gin.Context) {
 		return
 	}
 
+	if wantsCSV(c) {
+		respondCSV(c, "machine-operator", func(w *csv.Writer) error {
+			return writeMachineOperatorCSV(w, resp)
+		})
+		return
+	}
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
@@ -103,6 +116,12 @@ func (h *ReportHandler) ProductionOverview(c *gin.Context) {
 		return
 	}
 
+	if wantsCSV(c) {
+		respondCSV(c, "production-overview", func(w *csv.Writer) error {
+			return writeProductionOverviewCSV(w, resp)
+		})
+		return
+	}
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
