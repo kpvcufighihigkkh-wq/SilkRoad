@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -54,7 +55,7 @@ const (
 )
 
 // knownEnvKeys 是允许从环境变量覆盖的全部键，与 YAML 键一一对应。
-// 测试会断言这里恰好是 16 个键，防止漏接或私自扩张。
+// 测试会断言这里恰好是 17 个键，防止漏接或私自扩张。
 var knownEnvKeys = []string{
 	"ENV",
 	"PORT",
@@ -72,6 +73,7 @@ var knownEnvKeys = []string{
 	"EDGE_ADMIN_USERNAME",
 	"EDGE_ADMIN_PASSWORD",
 	"EDGE_BOOTSTRAP_DISABLE",
+	"EDGE_LOGIN_ALLOWED_CIDRS",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -99,6 +101,13 @@ type Config struct {
 	EdgeAdminUsername    string
 	EdgeAdminPassword    string
 	EdgeBootstrapDisable bool
+
+	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
+	//
+	// 空列表 = 不限制，这是开发默认值；生产必须填写：边端工位账号一旦
+	// 泄露，没有 IP 限制就意味着车间里任何一台能访问 8081 的机器都能登录。
+	// 非法 CIDR 在 Validate 阶段被拒绝，配置写坏必须启动即失败。
+	EdgeLoginAllowedCIDRs []string
 }
 
 // fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
@@ -120,6 +129,56 @@ type fileConfig struct {
 	EdgeAdminUsername    string  `yaml:"EDGE_ADMIN_USERNAME"`
 	EdgeAdminPassword    string  `yaml:"EDGE_ADMIN_PASSWORD"`
 	EdgeBootstrapDisable *bool   `yaml:"EDGE_BOOTSTRAP_DISABLE"`
+
+	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
+	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
+	EdgeLoginAllowedCIDRs cidrList `yaml:"EDGE_LOGIN_ALLOWED_CIDRS"`
+}
+
+// cidrList 让同一个键同时接受 YAML 序列与逗号分隔标量。
+//
+// 只支持一种写法会让现场另一批人把配置写成对方的形式，而严格解码会
+// 直接报类型错误——那至少是显式失败；若未来有人改成宽松解析，拼错的
+// 项就会被静默忽略。这里统一在解码期归一为切片，校验期再逐项验 CIDR。
+type cidrList []string
+
+func (l *cidrList) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var s string
+		if err := value.Decode(&s); err != nil {
+			return err
+		}
+		*l = splitCIDRList(s)
+	case yaml.SequenceNode:
+		var items []string
+		if err := value.Decode(&items); err != nil {
+			return err
+		}
+		*l = normalizeCIDRList(items)
+	default:
+		return errors.New("EDGE_LOGIN_ALLOWED_CIDRS 必须是逗号分隔字符串或字符串序列")
+	}
+	return nil
+}
+
+// splitCIDRList 按逗号拆分并清理空项。
+func splitCIDRList(raw string) []string {
+	return normalizeCIDRList(strings.Split(raw, ","))
+}
+
+// normalizeCIDRList 去空白、丢弃空项；返回 nil 表示「未配置/空列表」。
+func normalizeCIDRList(items []string) []string {
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // LoadFromFlag 解析配置路径：-config 参数优先，其次 CONFIG_FILE 环境变量。
@@ -252,6 +311,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgeBootstrapDisable != nil {
 		c.EdgeBootstrapDisable = *f.EdgeBootstrapDisable
 	}
+	if f.EdgeLoginAllowedCIDRs != nil {
+		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
+	}
 	return nil
 }
 
@@ -277,6 +339,12 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("CENTER_TOKEN", &c.CenterToken)
 	setStr("EDGE_ADMIN_USERNAME", &c.EdgeAdminUsername)
 	setStr("EDGE_ADMIN_PASSWORD", &c.EdgeAdminPassword)
+
+	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
+	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
+		c.EdgeLoginAllowedCIDRs = splitCIDRList(v)
+		applied = true
+	}
 
 	if v := os.Getenv("PORT"); v != "" {
 		port, err := strconv.Atoi(strings.TrimSpace(v))
@@ -374,7 +442,43 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("未知的配置角色 %q", c.Role)
 	}
 
-	return validateTrustedProxies(c.TrustedProxies)
+	if err := validateTrustedProxies(c.TrustedProxies); err != nil {
+		return err
+	}
+	// 边端登录白名单与其它配置一样：写坏必须启动即失败，不能带病运行。
+	_, err := c.LoginAllowedPrefixes()
+	return err
+}
+
+// LoginAllowedPrefixes 解析边端登录 IP 白名单。
+//
+// 返回空切片表示不限制（开发默认）。校验与运行时共用同一份解析逻辑：
+// 启动时 Validate 调用它拒绝非法 CIDR，handler 拿到的就已经是可信值，
+// 运行期不会因为格式问题走到「解析失败于是放行」的坏分支。
+func (c *Config) LoginAllowedPrefixes() ([]netip.Prefix, error) {
+	if len(c.EdgeLoginAllowedCIDRs) == 0 {
+		return nil, nil
+	}
+
+	prefixes := make([]netip.Prefix, 0, len(c.EdgeLoginAllowedCIDRs))
+	for _, raw := range c.EdgeLoginAllowedCIDRs {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(raw)
+		if err != nil {
+			return nil, fmt.Errorf("EDGE_LOGIN_ALLOWED_CIDRS 项 %q 不是合法 CIDR: %w", raw, err)
+		}
+		p = p.Masked()
+		// 统一成 IPv4：handler 会把 RemoteAddr 的 IPv4-mapped IPv6
+		// （::ffff:10.0.0.1）Unmap 成 10.0.0.1，前缀不跟着归一就永远不命中。
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+		}
+		prefixes = append(prefixes, p)
+	}
+	return prefixes, nil
 }
 
 // validateTrustedProxies 逐项校验代理地址，允许 CIDR 或裸 IP。

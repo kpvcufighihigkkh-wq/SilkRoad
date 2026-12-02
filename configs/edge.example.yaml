@@ -44,3 +44,8 @@ EDGE_ADMIN_PASSWORD: ""
 
 # 置 1（或 true）禁用自动建号。仅当本地已预置账号时才应开启。
 EDGE_BOOTSTRAP_DISABLE: false
+
+# 登录来源 IP 白名单（EDGE-065），逗号分隔 CIDR；也接受 YAML 序列写法。
+# 空列表 = 不限制来源，仅供开发使用；生产必须填写工位网段。
+# 例：EDGE_LOGIN_ALLOWED_CIDRS: "10.0.0.0/8,192.168.30.0/24"
+EDGE_LOGIN_ALLOWED_CIDRS: []

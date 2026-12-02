@@ -186,6 +186,23 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 非正/无法解析的取值已在 config.Load 中被拒绝，不会走到 time.NewTicker 的 panic。
 	syncInterval := cfg.SyncInterval
 
+	// 登录来源白名单（EDGE-065）。非法 CIDR 已在 config.Load 阶段拒绝，
+	// 这里再解析一次拿到强类型前缀；错误仍按启动失败处理，避免带病运行。
+	loginPrefixes, err := cfg.LoginAllowedPrefixes()
+	if err != nil {
+		return fmt.Errorf("登录 IP 白名单解析失败: %w", err)
+	}
+	switch {
+	case len(loginPrefixes) == 0 && env == "development":
+		log.Println("🔓 登录 IP 白名单未配置（开发模式，不限制来源）")
+	case len(loginPrefixes) == 0:
+		// 生产漏配不拒绝启动（可能是由代理统一做来源限制），但必须显眼：
+		// 没有白名单时，任何能访问该端口的机器都能尝试登录工位账号。
+		log.Println("🚨 高危：生产环境未配置 EDGE_LOGIN_ALLOWED_CIDRS，登录接口对任意来源开放")
+	default:
+		log.Printf("🔒 登录来源限制已启用: %d 个 CIDR", len(loginPrefixes))
+	}
+
 	// 连接SQLite数据库
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -269,7 +286,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 	}
 
 	// 创建Edge服务器
-	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, port)
+	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, port, loginPrefixes...)
 
 	// 同步调度器（网络故障后的兜底重试）。
 	//

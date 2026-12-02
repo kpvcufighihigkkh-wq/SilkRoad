@@ -93,6 +93,10 @@ CENTER_TOKEN=<line-01 的 token>
 # 可选：兜底重试间隔，默认 5m，必须为正数
 SYNC_INTERVAL=5m
 
+# 登录来源白名单（EDGE-065）：逗号分隔 CIDR；留空=不限制（仅开发）。
+# 生产必须填写工位所在网段，否则任何可达 8081 的机器都能尝试登录。
+EDGE_LOGIN_ALLOWED_CIDRS=192.168.1.0/24
+
 # 首次启动初始管理员（users 表为空时生效）。不设密码则生成随机密码，
 # 密码写入容器内 /data/initial-admin-password.txt，日志只打印该路径。
 # 生产必须在首次登录后重置。

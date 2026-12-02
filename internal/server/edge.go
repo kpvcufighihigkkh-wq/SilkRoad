@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -31,13 +32,21 @@ type EdgeServer struct {
 	userService *service.UserService
 	syncClient  *edge.SyncClient
 	uploader    *edge.Uploader
+
+	// loginAllowedPrefixes 是登录来源白名单（EDGE-065）。空切片表示不限制。
+	loginAllowedPrefixes []netip.Prefix
 }
 
 // NewEdgeServer 创建边端服务器
 //
 // centerToken 为访问 Center 上传端点的设备凭证（CENTER_TOKEN），
 // 由调用方从环境读取后传入 —— 本包不直接依赖环境变量。
-func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken string, port int) *EdgeServer {
+//
+// loginAllowedPrefixes 是启动时由 config.LoginAllowedPrefixes 解析好的
+// 登录 IP 白名单；不传表示不限制（开发默认）。用可变参数而不是新构造函数，
+// 是为了让现有调用点（含测试）无需改动，同时把「白名单是启动期配置」
+// 固定在构造阶段，而不是运行期可随意改的字段。
+func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken string, port int, loginAllowedPrefixes ...netip.Prefix) *EdgeServer {
 	// 设置Gin模式
 	gin.SetMode(gin.ReleaseMode)
 
@@ -80,14 +89,15 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 	uploader := edge.NewUploader(client, edgeID, centerURL, centerToken)
 
 	s := &EdgeServer{
-		router:      router,
-		client:      client,
-		edgeID:      edgeID,
-		centerURL:   centerURL,
-		jwtAuth:     jwtAuth,
-		userService: service.NewUserService(client),
-		syncClient:  syncClient,
-		uploader:    uploader,
+		router:               router,
+		client:               client,
+		edgeID:               edgeID,
+		centerURL:            centerURL,
+		jwtAuth:              jwtAuth,
+		userService:          service.NewUserService(client),
+		syncClient:           syncClient,
+		uploader:             uploader,
+		loginAllowedPrefixes: loginAllowedPrefixes,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -386,13 +396,63 @@ func sanitizeLogField(raw string, max int) string {
 //
 // 失败时的用户名是未验证输入，仍要记录以便定位撞库，但必须清洗并截断。
 // 绝不记录 password / password_hash / token —— 那三者一旦进日志就等于泄露。
+//
+// IP 只取 TCP 直连地址，不用 c.ClientIP()：gin 默认信任全部代理，X-Forwarded-For
+// 可被客户端伪造，采信会让审计日志记下假的来源（白名单本身仍只看 RemoteAddr）。
 func (s *EdgeServer) auditLoginFail(c *gin.Context, username, reason string) {
+	ip := "unknown"
+	if addr, ok := loginSourceAddr(c.Request); ok {
+		ip = addr.String()
+	}
 	log.Printf("event=login_fail edge_id=%s username=%q ip=%s reason=%s",
-		s.edgeID, sanitizeLogField(username, 50), c.ClientIP(), reason)
+		s.edgeID, sanitizeLogField(username, 50), ip, reason)
+}
+
+// loginSourceAddr 解析 TCP 直连来源地址。
+//
+// 只读 Request.RemoteAddr，绝不解析 X-Forwarded-For：后者是客户端可伪造的
+// 请求头，一旦采信，白名单就变成「自带一个头就能绕过」。边端若部署在反向
+// 代理之后，代理那一跳才是它看到的来源，来源限制应由代理负责；本机只对
+// 真正直连上来的地址负责。
+func loginSourceAddr(r *http.Request) (netip.Addr, bool) {
+	ap, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	// 双栈监听下 IPv4 客户端会以 ::ffff:a.b.c.d 出现，统一回 IPv4 再比对。
+	return ap.Addr().Unmap(), true
+}
+
+// loginIPAllowed 判断登录请求的来源是否命中白名单。空列表表示不限制。
+// RemoteAddr 无法解析时 fail closed：宁可拒绝，也不能在配置了白名单的
+// 情况下让一条畸形地址穿过。
+func (s *EdgeServer) loginIPAllowed(c *gin.Context) bool {
+	if len(s.loginAllowedPrefixes) == 0 {
+		return true
+	}
+	addr, ok := loginSourceAddr(c.Request)
+	if !ok {
+		return false
+	}
+	for _, prefix := range s.loginAllowedPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 // handleLogin 登录处理（本地用户验证）
 func (s *EdgeServer) handleLogin(c *gin.Context) {
+	// 来源 IP 校验必须先于一切账号处理（EDGE-065）：不命中时连用户名
+	// 都不需要读，响应与账号是否存在无关，避免把 403 变成枚举通道。
+	if !s.loginIPAllowed(c) {
+		log.Printf("event=login_ip_denied edge_id=%s ip=%s",
+			s.edgeID, sanitizeLogField(c.Request.RemoteAddr, 80))
+		c.JSON(http.StatusForbidden, api.Error(api.CodeForbidden, "登录来源不在允许范围"))
+		return
+	}
+
 	var req struct {
 		Username string `json:"username" binding:"required"`
 		Password string `json:"password" binding:"required"`
