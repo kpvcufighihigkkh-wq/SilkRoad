@@ -400,12 +400,19 @@ func sanitizeLogField(raw string, max int) string {
 // IP 只取 TCP 直连地址，不用 c.ClientIP()：gin 默认信任全部代理，X-Forwarded-For
 // 可被客户端伪造，采信会让审计日志记下假的来源（白名单本身仍只看 RemoteAddr）。
 func (s *EdgeServer) auditLoginFail(c *gin.Context, username, reason string) {
-	ip := "unknown"
-	if addr, ok := loginSourceAddr(c.Request); ok {
-		ip = addr.String()
-	}
 	log.Printf("event=login_fail edge_id=%s username=%q ip=%s reason=%s",
-		s.edgeID, sanitizeLogField(username, 50), ip, reason)
+		s.edgeID, sanitizeLogField(username, 50), sourceIPForLog(c.Request), reason)
+}
+
+// sourceIPForLog 返回用于审计日志的来源地址。
+//
+// 与白名单同源（只信 TCP 直连），成功与失败日志口径一致；
+// 解析失败时记 unknown，绝不回退到可伪造的 c.ClientIP()。
+func sourceIPForLog(r *http.Request) string {
+	if addr, ok := loginSourceAddr(r); ok {
+		return addr.String()
+	}
+	return "unknown"
 }
 
 // loginSourceAddr 解析 TCP 直连来源地址。
@@ -495,7 +502,7 @@ func (s *EdgeServer) handleLogin(c *gin.Context) {
 	}
 
 	log.Printf("event=login_success edge_id=%s user_id=%s username=%q role=%s ip=%s",
-		s.edgeID, u.ID, sanitizeLogField(u.Username, 50), u.Role, c.ClientIP())
+		s.edgeID, u.ID, sanitizeLogField(u.Username, 50), u.Role, sourceIPForLog(c.Request))
 
 	c.JSON(http.StatusOK, api.Success(gin.H{
 		"token": token,
