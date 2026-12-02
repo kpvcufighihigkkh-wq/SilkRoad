@@ -36,22 +36,35 @@ func loadConfig(flagValue string) (*config.Config, error) {
 	return config.LoadFromFlag(flagValue, config.RoleEdge)
 }
 
-// serviceAction 是 -service 子命令：install|uninstall|status。
-// 本切片只做 dry-run（打印将执行的 sc.exe 命令），不注册服务、不写注册表。
-var serviceAction = flag.String("service", "", "服务管理（dry-run）：install|uninstall|status")
+// serviceAction 是 -service 子命令：install|uninstall|status|run。
+// 默认只做 dry-run（打印将执行的 sc.exe 命令）；加 -service-exec 才真正调用 sc.exe。
+// 默认预演而不是直接装：误敲一次 install 不应改动现场主机。
+var serviceAction = flag.String("service", "", "服务管理：install|uninstall|status（默认预演，见 -service-exec）")
+
+// serviceExec 显式开启真实执行。注册/卸载服务需要管理员权限并修改系统状态，
+// 必须由运维主动加参数确认，不能成为默认行为。
+var serviceExec = flag.Bool("service-exec", false, "为 true 时真正执行 -service 指定的 sc.exe 命令")
+
+// serviceName 是 SCM 里的服务名，同时用于 svc.Run 与安装计划。
+const serviceName = "igh-edge"
 
 func main() {
 	log.Println("🚀 Starting IGH Edge Server...")
 	flag.Parse()
 
 	if *serviceAction != "" {
-		// dry-run 直接退出，绝不继续启动服务：运维可能只是想在装服务前
+		// 服务管理动作处理完立即退出，绝不继续启动服务：运维可能只是想在装服务前
 		// 看一眼命令，进程不应因此打开 SQLite、绑定端口。
 		exePath, err := os.Executable()
 		if err != nil {
 			log.Fatalf("❌ 获取可执行文件路径失败: %v", err)
 		}
-		if err := app.DryRunService(os.Stdout, *serviceAction, "igh-edge", exePath); err != nil {
+		if *serviceExec {
+			err = app.ExecuteServiceAction(os.Stdout, *serviceAction, serviceName, exePath)
+		} else {
+			err = app.DryRunService(os.Stdout, *serviceAction, serviceName, exePath)
+		}
+		if err != nil {
 			log.Fatalf("❌ %v", err)
 		}
 		return
@@ -65,10 +78,22 @@ func main() {
 	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
 	log.Printf("🔧 配置来源: %s", cfg.Source)
 
-	// 信号 → ctx。run 只认 ctx，下一批接入 SCM 的 Stop 时复用同一入口，
+	// 信号 → ctx。服务模式下由 SCM 的 Stop 取消同一个 ctx，
 	// 本地进程与服务的停机路径不会分叉。
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	// 由 SCM 拉起时进入服务托管；普通前台启动 handled=false，走原路径。
+	if handled, svcErr := app.RunAsService(serviceName, func(runCtx context.Context) error {
+		return run(runCtx, cfg)
+	}); handled {
+		if svcErr != nil {
+			log.Printf("❌ 服务模式退出: %v", svcErr)
+			os.Exit(1)
+		}
+		log.Println("✅ Server stopped")
+		return
+	}
 
 	if err := run(ctx, cfg); err != nil {
 		log.Fatalf("❌ %v", err)
