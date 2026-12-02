@@ -30,6 +30,13 @@ Edge Server 通过环境变量配置：
 | `CENTER_TOKEN` | 访问 Center 上传端点的设备凭证 | 无 | **是** |
 | `SYNC_INTERVAL` | 兜底重试间隔 | `5m` | 否 |
 | `EDGE_LOGIN_ALLOWED_CIDRS` | 允许登录的来源 IP 白名单（CIDR，逗号分隔） | 空（不限制） | 生产**是** |
+| `EDGE_LOG_FILE` | 服务模式日志落盘目录（按天文件 `edge-YYYY-MM-DD.log`） | 空（仅 stdout） | 否（服务模式建议填） |
+| `EDGE_ADMIN_USERNAME` | 首启初始管理员用户名（仅空库生效） | `edgeadmin` | 否 |
+| `EDGE_ADMIN_PASSWORD` | 首启初始管理员密码（至少 8 位；不设则生成并落盘） | 空（自动生成） | 否 |
+| `EDGE_BOOTSTRAP_DISABLE` | 跳过首启建号（账号由外部预置） | `false` | 否 |
+
+> 以上变量与 `deployments/edge/.env.example`、`docker-compose.yml`、`deployments/edge/README.md`
+> 的清单一致；单独讨论见下方各小节。
 
 > **端口约定**：Center 默认 `8201`（`cmd/center-server`），Edge 默认 `8081`
 > （`cmd/edge-server`）。两者都可被 `PORT` 覆盖，Edge 访问 Center 的地址由
@@ -217,8 +224,9 @@ curl http://localhost:8081/health
 
 边端账号保存在本地 SQLite 的 `users` 表，与 Center 的账号**各自独立**：
 
-- 密码哈希与 Center 使用同一套算法（SHA256 十六进制），但边端不向 Center
+- 密码哈希与 Center 使用同一套算法（bcrypt，`$2` 前缀），但边端不向 Center
   同步密码哈希 —— 哈希经网络落到每台工位机会成倍扩大凭证暴露面；
+  历史遗留的 SHA-256 哈希会在登录成功后惰性迁移为 bcrypt；
 - 边端离线时仍可登录与新增账号，不依赖 Center；
 - 内置的 `edge/edge123` 已删除，升级后立即失效。
 
@@ -675,7 +683,21 @@ curl -X POST http://localhost:8081/v1/sync/download \
   -H "Authorization: Bearer <token>"
 ```
 
-**注意**: 同步功能目前为stub实现，完整功能开发中。
+**说明**: 上传已实现（不再是 stub）：采集 8 张表（批次/落筒/落纱桶/托盘/纸箱/吊车/丝饼/质检记录），
+单批最多 100 条，按 `pending → synced/failed` 维护状态，单条记录最多重试 5 次；
+`401/403` 不计重试（凭证失效时记录保持 `pending`）。除业务操作触发上传外，调度器每
+`SYNC_INTERVAL`（默认 5 分钟）兜底重试。`failed` 记录需人工处理：
+
+```bash
+# mode=failed 只重置 failed；mode=all 全量重置。可选 table 限定单表。
+# 可选 table 取值：lots/doffings/barrels/pallets/cartons/modules/bobbins/bobbin_grades
+curl -X POST http://localhost:8081/v1/sync/resync \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '{"mode": "failed"}'
+```
+
+下载则拉取 Center 下发的权威基础数据（线体、等级字典），本地不产生业务写入。
 
 ## 响应格式
 
@@ -722,11 +744,23 @@ curl -X POST http://localhost:8081/v1/sync/download \
 |-------|------|
 | 0 | 成功 |
 | 10001 | 参数错误 |
-| 20001 | 业务逻辑错误 |
+| 10002 | 缺少参数 |
+| 10003 | 参数格式错误 |
+| 20001 | 未认证（未带 token / 用户不存在 / 密码错误） |
+| 20002 | token 非法 |
+| 20003 | token 已过期 |
+| 20004 | 无权限（来源 IP 被拒、账号停用、角色不足） |
+| 30001 | 业务规则错误 |
+| 30002 | 当前状态不允许该操作 |
 | 40001 | 资源不存在 |
-| 40101 | 未授权 |
-| 40301 | 无权限 |
+| 40002 | 资源已存在 |
+| 40003 | 数据冲突 |
 | 50001 | 服务器内部错误 |
+| 50002 | 数据库错误 |
+| 50003 | PLC 错误 |
+
+> 以上取值来自 `api/response.go` 的错误码常量；登录接口的 HTTP 状态与 code 组合见
+> 上文「登录」小节。
 
 ## 数据库管理
 

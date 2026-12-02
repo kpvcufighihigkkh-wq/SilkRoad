@@ -16,6 +16,13 @@ EDGE_ID=line-01
 JWT_SECRET=your-strong-secret-key-here
 CENTER_URL=http://center.example.com:8201
 
+# 可选：监听端口，默认 8081
+# PORT=8081
+
+# SQLite 路径：默认 ./edge.db；容器内建议用 /data/edge.db（对应 edge-data 卷，
+# 首启生成的 initial-admin-password.txt 也落在该目录）。
+DATABASE_PATH=/data/edge.db
+
 # 必填：从 Center 获取设备凭证（缺了容器会立即退出并崩溃循环）
 # 在 Center 上以管理员用户 JWT 调用：
 #   curl -X POST http://center.example.com:8201/v1/edges/line-01/token \
@@ -24,6 +31,10 @@ CENTER_TOKEN=<粘贴上一步返回的 token>
 
 # 可选：兜底重试间隔，默认 5m，必须为正数
 SYNC_INTERVAL=5m
+
+# 可选：服务模式日志落盘目录。容器内留空 = 仅 docker logs；
+# 设为 /app/logs 可写入下方挂载的 ./logs（按天文件 edge-YYYY-MM-DD.log）。
+# EDGE_LOG_FILE=/app/logs
 ```
 
 > **`EDGE_ID` 必须与 Center 上注册的 `edge_code` 完全一致**，否则设备鉴权第三重校验会
@@ -60,8 +71,8 @@ docker-compose down
 
 ## 构建镜像
 
-> **构建镜像的 Go 版本必须与 `go.mod` 一致。** Dockerfile 的 builder 阶段从
-> `golang:1.21-alpine` 升级为 `golang:1.26-alpine`（`go.mod` 要求 `go 1.26.4`）。
+> **构建镜像的 Go 版本必须与 `go.mod` 一致。** Dockerfile 的 builder 阶段为
+> `golang:1.26.4-alpine`（`go.mod` 要求 `go 1.26.4`）。
 > 旧 tag 在离线构建机上无法自动下载工具链，`go mod download` 之前就会失败。
 > 升级 `go.mod` 的 go 指令时请同步更新 Dockerfile 的 builder tag。
 > 运行阶段仍是 `alpine:latest`，并安装 `ca-certificates` 与 `tzdata`
@@ -92,6 +103,9 @@ EDGE_ID=line-01
 JWT_SECRET=secret-for-line-01
 CENTER_URL=http://192.168.1.100:8201
 
+# SQLite 路径：容器内固定 /data/edge.db，对应下面挂载的 ./data
+DATABASE_PATH=/data/edge.db
+
 # 必填：该生产线的设备凭证，缺了容器会立即退出并崩溃循环
 # 获取：curl -X POST http://192.168.1.100:8201/v1/edges/line-01/token \
 #            -H "Authorization: Bearer $ADMIN_JWT"
@@ -109,6 +123,14 @@ EDGE_LOGIN_ALLOWED_CIDRS=192.168.1.0/24
 # 生产必须在首次登录后重置。
 EDGE_ADMIN_USERNAME=edgeadmin
 # EDGE_ADMIN_PASSWORD=<至少 8 位；也可留空自动生成>
+
+# 可选：服务模式日志落盘目录。设为 /app/logs 写入下面挂载的 ./logs；
+# 留空则仅 docker logs。
+# EDGE_LOG_FILE=/app/logs
+
+# 可选：跳过首启建号（账号已由 cmd/edge-user 预置时使用）。
+# 空库 + 置 1 会让所有工位写接口返回 401，启动日志会打印高危告警。
+# EDGE_BOOTSTRAP_DISABLE=1
 ```
 
 ### 边端账号初始化
@@ -458,6 +480,6 @@ docker-compose down -v
 
 ---
 
-**版本**: v0.1.0  
-**更新时间**: 2026-09-29  
+**版本**: v0.2.0  
+**更新时间**: 2026-12-02  
 **作者**: IGH Silkroad Team

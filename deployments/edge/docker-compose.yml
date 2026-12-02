@@ -14,7 +14,7 @@ services:
       - EDGE_ID=${EDGE_ID:-edge-001}
       - DATABASE_PATH=/data/edge.db
       - PORT=8081
-      - JWT_SECRET=${JWT_SECRET:-change-me-in-production}
+      - JWT_SECRET=${JWT_SECRET:-edge-secret-key-change-in-production}
       # 默认值必须与 cmd/center-server 的 8201 一致：端口写错时 Edge 的上传会在
       # 重试中把记录耗成 failed，而 /health 仍返回 ok，现场极难定位。
       # 现场端口仍待 CONF-13 确认，可按实际部署用 CENTER_URL 覆盖。
@@ -32,6 +32,11 @@ services:
       - EDGE_ADMIN_USERNAME=${EDGE_ADMIN_USERNAME:-}
       - EDGE_ADMIN_PASSWORD=${EDGE_ADMIN_PASSWORD:-}
       - EDGE_BOOTSTRAP_DISABLE=${EDGE_BOOTSTRAP_DISABLE:-}
+      # 服务模式日志落盘目录（可选）：值为目录，按天生成 edge-YYYY-MM-DD.log。
+      # 留空 = 仅 stdout（docker logs）。下方 ./logs:/app/logs 挂载点即为此预留，
+      # 需要文件日志时设 EDGE_LOG_FILE=/app/logs；容器以 uid 1000（igh）运行，
+      # 宿主机 ./logs 必须对该用户可写，否则进程启动即失败。
+      - EDGE_LOG_FILE=${EDGE_LOG_FILE:-}
     volumes:
       - edge-data:/data
       - ./logs:/app/logs
