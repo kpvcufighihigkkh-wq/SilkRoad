@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/yourusername/igh-silkroad/internal/app"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
@@ -22,6 +24,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// shutdownTimeout 限制优雅关闭的时长，与中心端保持一致。
+const shutdownTimeout = 5 * time.Second
+
 // configFlag 是 -config 参数：YAML 配置文件路径。
 // 优先级高于 CONFIG_FILE 环境变量；两者都为空时纯环境变量启动。
 var configFlag = flag.String("config", "", "YAML 配置文件路径（未指定时读取 CONFIG_FILE 环境变量）")
@@ -31,9 +36,26 @@ func loadConfig(flagValue string) (*config.Config, error) {
 	return config.LoadFromFlag(flagValue, config.RoleEdge)
 }
 
+// serviceAction 是 -service 子命令：install|uninstall|status。
+// 本切片只做 dry-run（打印将执行的 sc.exe 命令），不注册服务、不写注册表。
+var serviceAction = flag.String("service", "", "服务管理（dry-run）：install|uninstall|status")
+
 func main() {
 	log.Println("🚀 Starting IGH Edge Server...")
 	flag.Parse()
+
+	if *serviceAction != "" {
+		// dry-run 直接退出，绝不继续启动服务：运维可能只是想在装服务前
+		// 看一眼命令，进程不应因此打开 SQLite、绑定端口。
+		exePath, err := os.Executable()
+		if err != nil {
+			log.Fatalf("❌ 获取可执行文件路径失败: %v", err)
+		}
+		if err := app.DryRunService(os.Stdout, *serviceAction, "igh-edge", exePath); err != nil {
+			log.Fatalf("❌ %v", err)
+		}
+		return
+	}
 
 	cfg, err := loadConfig(*configFlag)
 	if err != nil {
@@ -43,6 +65,24 @@ func main() {
 	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
 	log.Printf("🔧 配置来源: %s", cfg.Source)
 
+	// 信号 → ctx。run 只认 ctx，下一批接入 SCM 的 Stop 时复用同一入口，
+	// 本地进程与服务的停机路径不会分叉。
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, cfg); err != nil {
+		log.Fatalf("❌ %v", err)
+	}
+
+	log.Println("✅ Edge server stopped")
+}
+
+// run 完成边端初始化并阻塞到 ctx 取消或启动失败。
+//
+// 从 main 中抽出：Windows 服务化的前提是「整个运行期可由一个 ctx 结束」。
+// 本函数不注册服务、不读信号，普通进程即可验证初始化顺序、资源释放与
+// 优雅停机；SCM 集成留给下一批。
+func run(ctx context.Context, cfg *config.Config) error {
 	edgeID := cfg.EdgeID
 	dbPath := cfg.DatabasePath
 	port := cfg.Port
@@ -55,7 +95,7 @@ func main() {
 	jwtSecret := cfg.JWTSecret
 	env := cfg.Env
 	if env != "development" && jwtSecret == config.DefaultEdgeJWTSecret {
-		log.Fatalf("❌ 生产环境必须设置 JWT_SECRET（当前为默认值）。" +
+		return fmt.Errorf("生产环境必须设置 JWT_SECRET（当前为默认值）。" +
 			"边端 token 是工位写接口的唯一凭证，默认密钥可被用来伪造任意用户身份")
 	}
 
@@ -70,7 +110,7 @@ func main() {
 	// 这与本文件对其它致命配置的处理一致（如 sqlite 打开失败）。
 	centerToken := cfg.CenterToken
 	if centerToken == "" {
-		log.Fatal("❌ CENTER_TOKEN 未配置：无法向 Center 上传。" +
+		return fmt.Errorf("CENTER_TOKEN 未配置：无法向 Center 上传。" +
 			"请先用 POST /v1/edges/:code/token 获取凭证后再启动")
 	}
 
@@ -81,17 +121,20 @@ func main() {
 	// 连接SQLite数据库
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		log.Fatalf("❌ Failed opening connection to sqlite: %v", err)
+		return fmt.Errorf("Failed opening connection to sqlite: %w", err)
 	}
 
-	// 启用外键约束
+	// 启用外键约束。失败时显式关闭刚打开的连接：此时 ent 客户端还没建立，
+	// 没有 defer 能兜住它。
 	if _, err := db.Exec("PRAGMA foreign_keys = ON;"); err != nil {
-		log.Fatalf("❌ Failed to enable foreign keys: %v", err)
+		_ = db.Close()
+		return fmt.Errorf("Failed to enable foreign keys: %w", err)
 	}
 
 	// 创建Ent客户端
 	drv := entsql.OpenDB(dialect.SQLite, db)
 	client := ent.NewClient(ent.Driver(drv))
+	// run 返回即关闭连接池；app.Serve 会先等在途请求收尾。
 	defer client.Close()
 
 	// 脏标记：业务字段被修改时自动把记录重置为待同步。
@@ -101,7 +144,6 @@ func main() {
 	log.Println("✅ Database connected:", dbPath)
 
 	// 自动迁移schema
-	ctx := context.Background()
 	if err := client.Schema.Create(ctx); err != nil {
 		log.Printf("⚠️  Schema migration warning: %v", err)
 	}
@@ -120,7 +162,7 @@ func main() {
 	if err != nil {
 		// 配置错误或建号失败都应启动即退出：静默继续会让现场面对一个
 		// 「服务在跑但没人能登录」的边端，比启动失败更难排查。
-		log.Fatalf("❌ 初始管理员初始化失败: %v", err)
+		return fmt.Errorf("初始管理员初始化失败: %w", err)
 	}
 	switch {
 	case bootstrap.Skipped && bootstrap.UserCount == 0:
@@ -140,12 +182,13 @@ func main() {
 	// 创建Edge服务器
 	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, port)
 
-	// 同步调度器（网络故障后的兜底重试）
-	syncCtx, syncCancel := context.WithCancel(context.Background())
-	defer syncCancel()
-
+	// 同步调度器（网络故障后的兜底重试）。
+	//
+	// 直接用 run 的 ctx：ctx 取消时在途上传立即中止，defer Stop 再等调度
+	// goroutine 退出 —— 保证 client.Close 之前没有仍在写库的上传。
 	scheduler := edge.NewScheduler(edgeServer.Uploader(), syncInterval)
-	scheduler.Start(syncCtx)
+	scheduler.Start(ctx)
+	defer scheduler.Stop()
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)
 	log.Printf("🔄 兜底同步间隔: %s", syncInterval)
@@ -154,29 +197,7 @@ func main() {
 	log.Printf("   - Doffing: POST http://localhost:%d/v1/doffing", port)
 	log.Printf("   - Bobbins: http://localhost:%d/v1/bobbins", port)
 
-	// 启动服务器
-	go func() {
-		if err := edgeServer.Start(); err != nil {
-			log.Fatalf("❌ Server error: %v", err)
-		}
-	}()
-
-	// 优雅关闭
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	log.Println("⏹️  Shutting down edge server...")
-
-	// 先停调度器，避免关闭过程中仍有上传在飞行
-	scheduler.Stop()
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := edgeServer.Shutdown(ctx); err != nil {
-		log.Printf("❌ Server forced to shutdown: %v", err)
-	}
-
-	log.Println("✅ Edge server stopped")
+	// 启动并在 ctx 取消时优雅关闭。Start 的错误（如端口占用）原样返回，
+	// 不再由 goroutine 里的 log.Fatalf 直接杀进程 —— 那样 defer 不会执行。
+	return app.Serve(ctx, edgeServer, shutdownTimeout)
 }

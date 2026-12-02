@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yourusername/igh-silkroad/internal/app"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/server"
@@ -19,6 +20,12 @@ import (
 	entsql "entgo.io/ent/dialect/sql"
 	_ "github.com/lib/pq"
 )
+
+// shutdownTimeout 限制优雅关闭的时长。
+//
+// 本地进程收到 Ctrl+C/SIGTERM 时不应无限等待；Windows 服务化后 SCM 的
+// 停止流程也有等待上限，两条路径统一用同一个值。
+const shutdownTimeout = 5 * time.Second
 
 // 数据库连接重试与连接池参数。
 //
@@ -162,9 +169,26 @@ func loadConfig(flagValue string) (*config.Config, error) {
 	return config.LoadFromFlag(flagValue, config.RoleCenter)
 }
 
+// serviceAction 是 -service 子命令：install|uninstall|status。
+// 本切片只做 dry-run（打印将执行的 sc.exe 命令），不注册服务、不写注册表。
+var serviceAction = flag.String("service", "", "服务管理（dry-run）：install|uninstall|status")
+
 func main() {
 	log.Println("🚀 Starting IGH Center Server...")
 	flag.Parse()
+
+	if *serviceAction != "" {
+		// dry-run 直接退出，绝不继续启动服务：运维可能只是想在装服务前
+		// 看一眼命令，进程不应因此绑定端口。
+		exePath, err := os.Executable()
+		if err != nil {
+			log.Fatalf("❌ 获取可执行文件路径失败: %v", err)
+		}
+		if err := app.DryRunService(os.Stdout, *serviceAction, "igh-center", exePath); err != nil {
+			log.Fatalf("❌ %v", err)
+		}
+		return
+	}
 
 	cfg, err := loadConfig(*configFlag)
 	if err != nil {
@@ -174,26 +198,45 @@ func main() {
 	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
 	log.Printf("🔧 配置来源: %s", cfg.Source)
 
+	// 信号 → ctx。run 只认 ctx，下一批接入 SCM 的 Stop 时复用同一入口，
+	// 本地进程与服务的停机路径不会分叉。
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, cfg); err != nil {
+		log.Fatalf("❌ %v", err)
+	}
+
+	log.Println("✅ Server stopped")
+}
+
+// run 完成中心端的初始化，并阻塞到 ctx 取消或启动失败。
+//
+// 从 main 中抽出：Windows 服务化的前提是「整个运行期可由一个 ctx 结束」。
+// 本函数不注册服务、不读信号，普通进程即可验证初始化顺序、资源释放与
+// 优雅停机；SCM 集成留给下一批。
+func run(ctx context.Context, cfg *config.Config) error {
 	// 连接数据库（含连接池与指数退避重试）。
-	// 连接失败即非零码退出；AUTO_MIGRATE 的 DDL 严格排在建连成功之后。
+	// 连接失败即返回错误（由 main 转成非零退出码）；AUTO_MIGRATE 的 DDL
+	// 严格排在建连成功之后。
 	client, err := initDatabase(cfg.DatabaseURL, connectRetryBase, time.Sleep,
 		cfg.AutoMigrate, cfg.Env)
 	if err != nil {
-		log.Fatalf("❌ %v", err)
+		return err
 	}
+	// run 返回即关闭连接池。app.Serve 会先在途请求收尾，因此这里不会
+	// 在仍有请求访问数据库时把连接池关掉。
 	defer client.Close()
 
 	log.Println("✅ Database connected")
 
-	// 创建服务器
-	//
 	// JWT_SECRET 在生产环境必须显式配置且不得使用默认值：双机热备下两台 Center
 	// 必须用同一个密钥，否则切换后所有 Edge 立刻 401，而 401 不计重试 ——
 	// 上传静默停止而 /health 仍返回 ok，是最难排查的一类故障。
 	// 默认值在这里不是「方便本地启动」，而是「生产上必然出错」，故直接拒启。
 	jwtSecret := cfg.JWTSecret
 	if cfg.Env != "development" && jwtSecret == config.DefaultCenterJWTSecret {
-		log.Fatalf("❌ 生产环境必须设置 JWT_SECRET（当前为默认值）。" +
+		return fmt.Errorf("生产环境必须设置 JWT_SECRET（当前为默认值）。" +
 			"主备两台 Center 必须使用同一密钥，否则设备凭证全部失效")
 	}
 
@@ -212,16 +255,9 @@ func main() {
 	// 审计保留期清理：只在真实进程里显式启动。
 	// NewCenterServer 刻意不自动起 ticker —— 测试会大量装配生产路由，
 	// 构造即启动会让每条用例都带一个后台写库 goroutine。
-	retentionCtx, stopRetention := context.WithCancel(context.Background())
+	retentionCtx, stopRetention := context.WithCancel(ctx)
 	defer stopRetention()
 	srv.StartAuditRetention(retentionCtx, server.AuditRetentionFromEnv())
-
-	// 启动服务器（goroutine）
-	go func() {
-		if err := srv.Start(); err != nil {
-			log.Fatalf("❌ Server error: %v", err)
-		}
-	}()
 
 	log.Printf("✅ Center server started on port %d", port)
 	log.Println("📖 API endpoints:")
@@ -229,20 +265,7 @@ func main() {
 	log.Printf("   - Login:  POST http://localhost:%d/v1/login", port)
 	log.Printf("   - Lots:   http://localhost:%d/v1/lots", port)
 
-	// 等待中断信号
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
-	log.Println("⏹️  Shutting down server...")
-
-	// 优雅关闭
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	if err := srv.Shutdown(ctx); err != nil {
-		log.Printf("❌ Server shutdown error: %v", err)
-	}
-
-	log.Println("✅ Server stopped")
+	// 启动并在 ctx 取消时优雅关闭。Start 的错误（如端口占用）原样返回，
+	// 不再由 goroutine 里的 log.Fatalf 直接杀进程 —— 那样 defer 不会执行。
+	return app.Serve(ctx, srv, shutdownTimeout)
 }
