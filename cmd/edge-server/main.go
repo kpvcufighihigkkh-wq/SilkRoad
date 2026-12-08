@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
+	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -319,6 +320,63 @@ func run(ctx context.Context, cfg *config.Config) error {
 	scheduler := edge.NewScheduler(edgeServer.Uploader(), syncInterval)
 	scheduler.Start(ctx)
 	defer scheduler.Stop()
+
+	// PLC 采集（EDGE-001 ~ EDGE-006）。
+	//
+	// 未配置 EDGE_PLC_FILE 时不启动采集：没接 PLC 的边端不该凭空建立
+	// 连接并在日志里刷连接失败。配置文件写坏则启动即失败——带病采集
+	// 会让现场以为"数据在来，只是慢"。
+	if cfg.EdgePLCFile != "" {
+		plcFile, err := plc.LoadFile(cfg.EdgePLCFile)
+		if err != nil {
+			return fmt.Errorf("PLC 配置加载失败: %w", err)
+		}
+		queue := plc.NewQueue(plcFile.QueueSize)
+		engine, err := plc.NewEngine(plcFile.Rules)
+		if err != nil {
+			return fmt.Errorf("PLC 规则加载失败: %w", err)
+		}
+
+		mgr, err := plc.NewManager(plcFile.Devices, plc.Options{
+			OnEvent: func(ev plc.Event) {
+				queue.Push(ev)
+				// 规则只依赖本次快照；动作先打到日志，
+				// 业务侧消费者接上后从队列统一处理，避免两条链路分叉。
+				for _, act := range engine.Evaluate(ev.Device, ev.Values) {
+					log.Printf("⚙️  PLC 规则触发 %s device=%s point=%s active=%v value=%v %s",
+						act.Rule, act.Device, act.Point, act.Active, act.Observed, act.Message)
+				}
+			},
+			OnConnect: func(device string, err error) {
+				if err != nil {
+					log.Printf("⚠️  PLC %s 连接失败（将按指数退避重试）: %v", device, err)
+					return
+				}
+				log.Printf("🔌 PLC %s 已连接", device)
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("PLC 采集初始化失败: %w", err)
+		}
+
+		// 队列消费者：当前只做计数与日志。业务动作（落筒/称重等）由
+		// 各工位 handler 触发，避免同一条 PLC 事件产生两份业务事实。
+		go queue.Run(ctx, func(ev plc.Event) error {
+			if len(ev.Changed) > 0 {
+				log.Printf("📈 PLC %s/%s 变化 %v", ev.Device, ev.Group, ev.Changed)
+			}
+			return nil
+		})
+
+		mgr.Start(ctx)
+		defer func() {
+			mgr.Stop()
+			queue.Close()
+		}()
+		edgeServer.AttachPLC(mgr, queue)
+		log.Printf("🏭 PLC 采集已启用: %d 台设备, %d 条规则",
+			len(plcFile.Devices), len(plcFile.Rules))
+	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)
 	log.Printf("🔄 兜底同步间隔: %s", syncInterval)

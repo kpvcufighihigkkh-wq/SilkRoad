@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/api/middleware"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
+	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
 )
@@ -116,6 +117,40 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 // 待同步记录会产生竞态，也不便于观测。
 func (s *EdgeServer) Uploader() *edge.Uploader {
 	return s.uploader
+}
+
+// AttachPLC 挂上 PLC 采集状态接口。
+//
+// 必须在 Start 之前调用（路由注册发生在启动前）。采集自身由调用方
+// 用 ctx 管理生命周期；这里只读状态，不负责启停。
+func (s *EdgeServer) AttachPLC(mgr *plc.Manager, queue *plc.Queue) {
+	s.router.GET("/v1/edge/plc/status", func(c *gin.Context) {
+		data := gin.H{"devices": []plc.DeviceStatus{}}
+		if mgr != nil {
+			data["devices"] = mgr.Status()
+		}
+		if queue != nil {
+			data["queue"] = gin.H{
+				"len":     queue.Len(),
+				"cap":     queue.Cap(),
+				"dropped": queue.Dropped(),
+			}
+		}
+		c.JSON(http.StatusOK, api.Success(data))
+	})
+	s.router.GET("/v1/edge/plc/values", func(c *gin.Context) {
+		code := c.Query("device")
+		if mgr == nil || code == "" {
+			c.JSON(http.StatusBadRequest, api.Error(400, "device 参数必填"))
+			return
+		}
+		values := mgr.Values(code)
+		if values == nil {
+			c.JSON(http.StatusNotFound, api.Error(404, "设备未配置"))
+			return
+		}
+		c.JSON(http.StatusOK, api.Success(gin.H{"device": code, "values": values}))
+	})
 }
 
 // registerRoutes 注册路由

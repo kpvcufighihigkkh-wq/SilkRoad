@@ -106,6 +106,12 @@ type Config struct {
 	EdgeAdminPassword    string
 	EdgeBootstrapDisable bool
 
+	// EdgePLCFile 是 PLC 点表与规则配置文件路径（EDGE-002）。
+	//
+	// 空 = 不采集 PLC。与主配置分开的原因：点表随现场机械布局变化，
+	// 改它不应触碰数据库连接、口令这类启动关键项。
+	EdgePLCFile string
+
 	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
 	//
 	// 空列表 = 不限制，这是开发默认值；生产必须填写：边端工位账号一旦
@@ -141,6 +147,7 @@ type fileConfig struct {
 	EdgeAdminUsername    string  `yaml:"EDGE_ADMIN_USERNAME"`
 	EdgeAdminPassword    string  `yaml:"EDGE_ADMIN_PASSWORD"`
 	EdgeBootstrapDisable *bool   `yaml:"EDGE_BOOTSTRAP_DISABLE"`
+	EdgePLCFile          string  `yaml:"EDGE_PLC_FILE"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -323,6 +330,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgeBootstrapDisable != nil {
 		c.EdgeBootstrapDisable = *f.EdgeBootstrapDisable
 	}
+	if f.EdgePLCFile != "" {
+		c.EdgePLCFile = f.EdgePLCFile
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -351,6 +361,7 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("CENTER_TOKEN", &c.CenterToken)
 	setStr("EDGE_ADMIN_USERNAME", &c.EdgeAdminUsername)
 	setStr("EDGE_ADMIN_PASSWORD", &c.EdgeAdminPassword)
+	setStr("EDGE_PLC_FILE", &c.EdgePLCFile)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
