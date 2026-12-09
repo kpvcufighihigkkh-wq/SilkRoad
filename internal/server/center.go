@@ -521,6 +521,7 @@ func (s *CenterServer) registerRoutes() {
 			ota.GET("/releases", otaHandler.ListReleases)
 			ota.POST("/releases/:id/tasks", otaHandler.CreateTasks)
 			ota.GET("/tasks", otaHandler.ListTasks)
+			ota.GET("/tasks/:id/events", otaHandler.ListTaskEvents)
 		}
 	}
 

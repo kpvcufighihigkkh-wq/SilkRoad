@@ -4,6 +4,7 @@ package ent
 
 import (
 	"context"
+	"database/sql/driver"
 	"fmt"
 	"math"
 
@@ -13,6 +14,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/predicate"
 )
@@ -25,6 +27,7 @@ type EdgeUpdateTaskQuery struct {
 	inters      []Interceptor
 	predicates  []predicate.EdgeUpdateTask
 	withRelease *EdgeReleaseQuery
+	withEvents  *EdgeUpdateEventQuery
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -76,6 +79,28 @@ func (_q *EdgeUpdateTaskQuery) QueryRelease() *EdgeReleaseQuery {
 			sqlgraph.From(edgeupdatetask.Table, edgeupdatetask.FieldID, selector),
 			sqlgraph.To(edgerelease.Table, edgerelease.FieldID),
 			sqlgraph.Edge(sqlgraph.M2O, true, edgeupdatetask.ReleaseTable, edgeupdatetask.ReleaseColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryEvents chains the current query on the "events" edge.
+func (_q *EdgeUpdateTaskQuery) QueryEvents() *EdgeUpdateEventQuery {
+	query := (&EdgeUpdateEventClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(edgeupdatetask.Table, edgeupdatetask.FieldID, selector),
+			sqlgraph.To(edgeupdateevent.Table, edgeupdateevent.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, edgeupdatetask.EventsTable, edgeupdatetask.EventsColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -276,6 +301,7 @@ func (_q *EdgeUpdateTaskQuery) Clone() *EdgeUpdateTaskQuery {
 		inters:      append([]Interceptor{}, _q.inters...),
 		predicates:  append([]predicate.EdgeUpdateTask{}, _q.predicates...),
 		withRelease: _q.withRelease.Clone(),
+		withEvents:  _q.withEvents.Clone(),
 		// clone intermediate query.
 		sql:  _q.sql.Clone(),
 		path: _q.path,
@@ -290,6 +316,17 @@ func (_q *EdgeUpdateTaskQuery) WithRelease(opts ...func(*EdgeReleaseQuery)) *Edg
 		opt(query)
 	}
 	_q.withRelease = query
+	return _q
+}
+
+// WithEvents tells the query-builder to eager-load the nodes that are connected to
+// the "events" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *EdgeUpdateTaskQuery) WithEvents(opts ...func(*EdgeUpdateEventQuery)) *EdgeUpdateTaskQuery {
+	query := (&EdgeUpdateEventClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withEvents = query
 	return _q
 }
 
@@ -371,8 +408,9 @@ func (_q *EdgeUpdateTaskQuery) sqlAll(ctx context.Context, hooks ...queryHook) (
 	var (
 		nodes       = []*EdgeUpdateTask{}
 		_spec       = _q.querySpec()
-		loadedTypes = [1]bool{
+		loadedTypes = [2]bool{
 			_q.withRelease != nil,
+			_q.withEvents != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -396,6 +434,13 @@ func (_q *EdgeUpdateTaskQuery) sqlAll(ctx context.Context, hooks ...queryHook) (
 	if query := _q.withRelease; query != nil {
 		if err := _q.loadRelease(ctx, query, nodes, nil,
 			func(n *EdgeUpdateTask, e *EdgeRelease) { n.Edges.Release = e }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withEvents; query != nil {
+		if err := _q.loadEvents(ctx, query, nodes,
+			func(n *EdgeUpdateTask) { n.Edges.Events = []*EdgeUpdateEvent{} },
+			func(n *EdgeUpdateTask, e *EdgeUpdateEvent) { n.Edges.Events = append(n.Edges.Events, e) }); err != nil {
 			return nil, err
 		}
 	}
@@ -428,6 +473,36 @@ func (_q *EdgeUpdateTaskQuery) loadRelease(ctx context.Context, query *EdgeRelea
 		for i := range nodes {
 			assign(nodes[i], n)
 		}
+	}
+	return nil
+}
+func (_q *EdgeUpdateTaskQuery) loadEvents(ctx context.Context, query *EdgeUpdateEventQuery, nodes []*EdgeUpdateTask, init func(*EdgeUpdateTask), assign func(*EdgeUpdateTask, *EdgeUpdateEvent)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[uuid.UUID]*EdgeUpdateTask)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	if len(query.ctx.Fields) > 0 {
+		query.ctx.AppendFieldOnce(edgeupdateevent.FieldTaskID)
+	}
+	query.Where(predicate.EdgeUpdateEvent(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(edgeupdatetask.EventsColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.TaskID
+		node, ok := nodeids[fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "task_id" returned %v for node %v`, fk, n.ID)
+		}
+		assign(node, n)
 	}
 	return nil
 }

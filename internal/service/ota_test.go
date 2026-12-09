@@ -273,6 +273,24 @@ func TestReportTaskStatusTransitions(t *testing.T) {
 		t.Errorf("安装完成后设备版本 = %q, want 1.0.1", row.Version)
 	}
 
+	// 轨迹必须完整：创建 + 四次迁移，顺序按时间正序。
+	events, err := svc.ListTaskEvents(ctx, id)
+	if err != nil {
+		t.Fatalf("ListTaskEvents: %v", err)
+	}
+	wantTo := []string{"pending", "downloading", "downloaded", "installing", "installed"}
+	if len(events) != len(wantTo) {
+		t.Fatalf("轨迹条数 = %d, want %d: %+v", len(events), len(wantTo), events)
+	}
+	for i, e := range events {
+		if e.ToStatus != wantTo[i] {
+			t.Errorf("第 %d 条 to_status = %q, want %q", i, e.ToStatus, wantTo[i])
+		}
+	}
+	if events[0].FromStatus != "" || events[0].Message != "任务创建" {
+		t.Errorf("首条轨迹 = %+v, want 任务创建", events[0])
+	}
+
 	// 终态不可回退。
 	_, err = svc.ReportTaskStatus(ctx, id, "edge-001", "downloading", "")
 	var svcErr *service.ServiceError

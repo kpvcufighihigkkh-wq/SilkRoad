@@ -26,6 +26,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
@@ -61,6 +62,8 @@ type Client struct {
 	Edge *EdgeClient
 	// EdgeRelease is the client for interacting with the EdgeRelease builders.
 	EdgeRelease *EdgeReleaseClient
+	// EdgeUpdateEvent is the client for interacting with the EdgeUpdateEvent builders.
+	EdgeUpdateEvent *EdgeUpdateEventClient
 	// EdgeUpdateTask is the client for interacting with the EdgeUpdateTask builders.
 	EdgeUpdateTask *EdgeUpdateTaskClient
 	// Grade is the client for interacting with the Grade builders.
@@ -98,6 +101,7 @@ func (c *Client) init() {
 	c.Doffing = NewDoffingClient(c.config)
 	c.Edge = NewEdgeClient(c.config)
 	c.EdgeRelease = NewEdgeReleaseClient(c.config)
+	c.EdgeUpdateEvent = NewEdgeUpdateEventClient(c.config)
 	c.EdgeUpdateTask = NewEdgeUpdateTaskClient(c.config)
 	c.Grade = NewGradeClient(c.config)
 	c.Lot = NewLotClient(c.config)
@@ -196,26 +200,27 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:            ctx,
-		config:         cfg,
-		Alarm:          NewAlarmClient(cfg),
-		AuditLog:       NewAuditLogClient(cfg),
-		Barrel:         NewBarrelClient(cfg),
-		Bobbin:         NewBobbinClient(cfg),
-		BobbinGrade:    NewBobbinGradeClient(cfg),
-		Carton:         NewCartonClient(cfg),
-		DefectCode:     NewDefectCodeClient(cfg),
-		Doffing:        NewDoffingClient(cfg),
-		Edge:           NewEdgeClient(cfg),
-		EdgeRelease:    NewEdgeReleaseClient(cfg),
-		EdgeUpdateTask: NewEdgeUpdateTaskClient(cfg),
-		Grade:          NewGradeClient(cfg),
-		Lot:            NewLotClient(cfg),
-		Module:         NewModuleClient(cfg),
-		Pallet:         NewPalletClient(cfg),
-		ProductConfig:  NewProductConfigClient(cfg),
-		SpinningLine:   NewSpinningLineClient(cfg),
-		User:           NewUserClient(cfg),
+		ctx:             ctx,
+		config:          cfg,
+		Alarm:           NewAlarmClient(cfg),
+		AuditLog:        NewAuditLogClient(cfg),
+		Barrel:          NewBarrelClient(cfg),
+		Bobbin:          NewBobbinClient(cfg),
+		BobbinGrade:     NewBobbinGradeClient(cfg),
+		Carton:          NewCartonClient(cfg),
+		DefectCode:      NewDefectCodeClient(cfg),
+		Doffing:         NewDoffingClient(cfg),
+		Edge:            NewEdgeClient(cfg),
+		EdgeRelease:     NewEdgeReleaseClient(cfg),
+		EdgeUpdateEvent: NewEdgeUpdateEventClient(cfg),
+		EdgeUpdateTask:  NewEdgeUpdateTaskClient(cfg),
+		Grade:           NewGradeClient(cfg),
+		Lot:             NewLotClient(cfg),
+		Module:          NewModuleClient(cfg),
+		Pallet:          NewPalletClient(cfg),
+		ProductConfig:   NewProductConfigClient(cfg),
+		SpinningLine:    NewSpinningLineClient(cfg),
+		User:            NewUserClient(cfg),
 	}, nil
 }
 
@@ -233,26 +238,27 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:            ctx,
-		config:         cfg,
-		Alarm:          NewAlarmClient(cfg),
-		AuditLog:       NewAuditLogClient(cfg),
-		Barrel:         NewBarrelClient(cfg),
-		Bobbin:         NewBobbinClient(cfg),
-		BobbinGrade:    NewBobbinGradeClient(cfg),
-		Carton:         NewCartonClient(cfg),
-		DefectCode:     NewDefectCodeClient(cfg),
-		Doffing:        NewDoffingClient(cfg),
-		Edge:           NewEdgeClient(cfg),
-		EdgeRelease:    NewEdgeReleaseClient(cfg),
-		EdgeUpdateTask: NewEdgeUpdateTaskClient(cfg),
-		Grade:          NewGradeClient(cfg),
-		Lot:            NewLotClient(cfg),
-		Module:         NewModuleClient(cfg),
-		Pallet:         NewPalletClient(cfg),
-		ProductConfig:  NewProductConfigClient(cfg),
-		SpinningLine:   NewSpinningLineClient(cfg),
-		User:           NewUserClient(cfg),
+		ctx:             ctx,
+		config:          cfg,
+		Alarm:           NewAlarmClient(cfg),
+		AuditLog:        NewAuditLogClient(cfg),
+		Barrel:          NewBarrelClient(cfg),
+		Bobbin:          NewBobbinClient(cfg),
+		BobbinGrade:     NewBobbinGradeClient(cfg),
+		Carton:          NewCartonClient(cfg),
+		DefectCode:      NewDefectCodeClient(cfg),
+		Doffing:         NewDoffingClient(cfg),
+		Edge:            NewEdgeClient(cfg),
+		EdgeRelease:     NewEdgeReleaseClient(cfg),
+		EdgeUpdateEvent: NewEdgeUpdateEventClient(cfg),
+		EdgeUpdateTask:  NewEdgeUpdateTaskClient(cfg),
+		Grade:           NewGradeClient(cfg),
+		Lot:             NewLotClient(cfg),
+		Module:          NewModuleClient(cfg),
+		Pallet:          NewPalletClient(cfg),
+		ProductConfig:   NewProductConfigClient(cfg),
+		SpinningLine:    NewSpinningLineClient(cfg),
+		User:            NewUserClient(cfg),
 	}, nil
 }
 
@@ -283,8 +289,8 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.Alarm, c.AuditLog, c.Barrel, c.Bobbin, c.BobbinGrade, c.Carton, c.DefectCode,
-		c.Doffing, c.Edge, c.EdgeRelease, c.EdgeUpdateTask, c.Grade, c.Lot, c.Module,
-		c.Pallet, c.ProductConfig, c.SpinningLine, c.User,
+		c.Doffing, c.Edge, c.EdgeRelease, c.EdgeUpdateEvent, c.EdgeUpdateTask, c.Grade,
+		c.Lot, c.Module, c.Pallet, c.ProductConfig, c.SpinningLine, c.User,
 	} {
 		n.Use(hooks...)
 	}
@@ -295,8 +301,8 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.Alarm, c.AuditLog, c.Barrel, c.Bobbin, c.BobbinGrade, c.Carton, c.DefectCode,
-		c.Doffing, c.Edge, c.EdgeRelease, c.EdgeUpdateTask, c.Grade, c.Lot, c.Module,
-		c.Pallet, c.ProductConfig, c.SpinningLine, c.User,
+		c.Doffing, c.Edge, c.EdgeRelease, c.EdgeUpdateEvent, c.EdgeUpdateTask, c.Grade,
+		c.Lot, c.Module, c.Pallet, c.ProductConfig, c.SpinningLine, c.User,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -325,6 +331,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Edge.mutate(ctx, m)
 	case *EdgeReleaseMutation:
 		return c.EdgeRelease.mutate(ctx, m)
+	case *EdgeUpdateEventMutation:
+		return c.EdgeUpdateEvent.mutate(ctx, m)
 	case *EdgeUpdateTaskMutation:
 		return c.EdgeUpdateTask.mutate(ctx, m)
 	case *GradeMutation:
@@ -1852,6 +1860,155 @@ func (c *EdgeReleaseClient) mutate(ctx context.Context, m *EdgeReleaseMutation) 
 	}
 }
 
+// EdgeUpdateEventClient is a client for the EdgeUpdateEvent schema.
+type EdgeUpdateEventClient struct {
+	config
+}
+
+// NewEdgeUpdateEventClient returns a client for the EdgeUpdateEvent from the given config.
+func NewEdgeUpdateEventClient(c config) *EdgeUpdateEventClient {
+	return &EdgeUpdateEventClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `edgeupdateevent.Hooks(f(g(h())))`.
+func (c *EdgeUpdateEventClient) Use(hooks ...Hook) {
+	c.hooks.EdgeUpdateEvent = append(c.hooks.EdgeUpdateEvent, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `edgeupdateevent.Intercept(f(g(h())))`.
+func (c *EdgeUpdateEventClient) Intercept(interceptors ...Interceptor) {
+	c.inters.EdgeUpdateEvent = append(c.inters.EdgeUpdateEvent, interceptors...)
+}
+
+// Create returns a builder for creating a EdgeUpdateEvent entity.
+func (c *EdgeUpdateEventClient) Create() *EdgeUpdateEventCreate {
+	mutation := newEdgeUpdateEventMutation(c.config, OpCreate)
+	return &EdgeUpdateEventCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of EdgeUpdateEvent entities.
+func (c *EdgeUpdateEventClient) CreateBulk(builders ...*EdgeUpdateEventCreate) *EdgeUpdateEventCreateBulk {
+	return &EdgeUpdateEventCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *EdgeUpdateEventClient) MapCreateBulk(slice any, setFunc func(*EdgeUpdateEventCreate, int)) *EdgeUpdateEventCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &EdgeUpdateEventCreateBulk{err: fmt.Errorf("calling to EdgeUpdateEventClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*EdgeUpdateEventCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &EdgeUpdateEventCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for EdgeUpdateEvent.
+func (c *EdgeUpdateEventClient) Update() *EdgeUpdateEventUpdate {
+	mutation := newEdgeUpdateEventMutation(c.config, OpUpdate)
+	return &EdgeUpdateEventUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *EdgeUpdateEventClient) UpdateOne(_m *EdgeUpdateEvent) *EdgeUpdateEventUpdateOne {
+	mutation := newEdgeUpdateEventMutation(c.config, OpUpdateOne, withEdgeUpdateEvent(_m))
+	return &EdgeUpdateEventUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *EdgeUpdateEventClient) UpdateOneID(id uuid.UUID) *EdgeUpdateEventUpdateOne {
+	mutation := newEdgeUpdateEventMutation(c.config, OpUpdateOne, withEdgeUpdateEventID(id))
+	return &EdgeUpdateEventUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for EdgeUpdateEvent.
+func (c *EdgeUpdateEventClient) Delete() *EdgeUpdateEventDelete {
+	mutation := newEdgeUpdateEventMutation(c.config, OpDelete)
+	return &EdgeUpdateEventDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *EdgeUpdateEventClient) DeleteOne(_m *EdgeUpdateEvent) *EdgeUpdateEventDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *EdgeUpdateEventClient) DeleteOneID(id uuid.UUID) *EdgeUpdateEventDeleteOne {
+	builder := c.Delete().Where(edgeupdateevent.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &EdgeUpdateEventDeleteOne{builder}
+}
+
+// Query returns a query builder for EdgeUpdateEvent.
+func (c *EdgeUpdateEventClient) Query() *EdgeUpdateEventQuery {
+	return &EdgeUpdateEventQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeEdgeUpdateEvent},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a EdgeUpdateEvent entity by its id.
+func (c *EdgeUpdateEventClient) Get(ctx context.Context, id uuid.UUID) (*EdgeUpdateEvent, error) {
+	return c.Query().Where(edgeupdateevent.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *EdgeUpdateEventClient) GetX(ctx context.Context, id uuid.UUID) *EdgeUpdateEvent {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryTask queries the task edge of a EdgeUpdateEvent.
+func (c *EdgeUpdateEventClient) QueryTask(_m *EdgeUpdateEvent) *EdgeUpdateTaskQuery {
+	query := (&EdgeUpdateTaskClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(edgeupdateevent.Table, edgeupdateevent.FieldID, id),
+			sqlgraph.To(edgeupdatetask.Table, edgeupdatetask.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, edgeupdateevent.TaskTable, edgeupdateevent.TaskColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *EdgeUpdateEventClient) Hooks() []Hook {
+	return c.hooks.EdgeUpdateEvent
+}
+
+// Interceptors returns the client interceptors.
+func (c *EdgeUpdateEventClient) Interceptors() []Interceptor {
+	return c.inters.EdgeUpdateEvent
+}
+
+func (c *EdgeUpdateEventClient) mutate(ctx context.Context, m *EdgeUpdateEventMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&EdgeUpdateEventCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&EdgeUpdateEventUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&EdgeUpdateEventUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&EdgeUpdateEventDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown EdgeUpdateEvent mutation op: %q", m.Op())
+	}
+}
+
 // EdgeUpdateTaskClient is a client for the EdgeUpdateTask schema.
 type EdgeUpdateTaskClient struct {
 	config
@@ -1969,6 +2126,22 @@ func (c *EdgeUpdateTaskClient) QueryRelease(_m *EdgeUpdateTask) *EdgeReleaseQuer
 			sqlgraph.From(edgeupdatetask.Table, edgeupdatetask.FieldID, id),
 			sqlgraph.To(edgerelease.Table, edgerelease.FieldID),
 			sqlgraph.Edge(sqlgraph.M2O, true, edgeupdatetask.ReleaseTable, edgeupdatetask.ReleaseColumn),
+		)
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryEvents queries the events edge of a EdgeUpdateTask.
+func (c *EdgeUpdateTaskClient) QueryEvents(_m *EdgeUpdateTask) *EdgeUpdateEventQuery {
+	query := (&EdgeUpdateEventClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(edgeupdatetask.Table, edgeupdatetask.FieldID, id),
+			sqlgraph.To(edgeupdateevent.Table, edgeupdateevent.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, edgeupdatetask.EventsTable, edgeupdatetask.EventsColumn),
 		)
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
@@ -3064,12 +3237,12 @@ func (c *UserClient) mutate(ctx context.Context, m *UserMutation) (Value, error)
 type (
 	hooks struct {
 		Alarm, AuditLog, Barrel, Bobbin, BobbinGrade, Carton, DefectCode, Doffing, Edge,
-		EdgeRelease, EdgeUpdateTask, Grade, Lot, Module, Pallet, ProductConfig,
-		SpinningLine, User []ent.Hook
+		EdgeRelease, EdgeUpdateEvent, EdgeUpdateTask, Grade, Lot, Module, Pallet,
+		ProductConfig, SpinningLine, User []ent.Hook
 	}
 	inters struct {
 		Alarm, AuditLog, Barrel, Bobbin, BobbinGrade, Carton, DefectCode, Doffing, Edge,
-		EdgeRelease, EdgeUpdateTask, Grade, Lot, Module, Pallet, ProductConfig,
-		SpinningLine, User []ent.Interceptor
+		EdgeRelease, EdgeUpdateEvent, EdgeUpdateTask, Grade, Lot, Module, Pallet,
+		ProductConfig, SpinningLine, User []ent.Interceptor
 	}
 )

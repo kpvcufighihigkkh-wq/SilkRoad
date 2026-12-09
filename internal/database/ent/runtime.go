@@ -16,6 +16,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
@@ -657,6 +658,60 @@ func init() {
 	edgereleaseDescID := edgereleaseFields[0].Descriptor()
 	// edgerelease.DefaultID holds the default value on creation for the id field.
 	edgerelease.DefaultID = edgereleaseDescID.Default.(func() uuid.UUID)
+	edgeupdateeventFields := schema.EdgeUpdateEvent{}.Fields()
+	_ = edgeupdateeventFields
+	// edgeupdateeventDescEdgeCode is the schema descriptor for edge_code field.
+	edgeupdateeventDescEdgeCode := edgeupdateeventFields[2].Descriptor()
+	// edgeupdateevent.EdgeCodeValidator is a validator for the "edge_code" field. It is called by the builders before save.
+	edgeupdateevent.EdgeCodeValidator = func() func(string) error {
+		validators := edgeupdateeventDescEdgeCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(edge_code string) error {
+			for _, fn := range fns {
+				if err := fn(edge_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeupdateeventDescFromStatus is the schema descriptor for from_status field.
+	edgeupdateeventDescFromStatus := edgeupdateeventFields[3].Descriptor()
+	// edgeupdateevent.FromStatusValidator is a validator for the "from_status" field. It is called by the builders before save.
+	edgeupdateevent.FromStatusValidator = edgeupdateeventDescFromStatus.Validators[0].(func(string) error)
+	// edgeupdateeventDescToStatus is the schema descriptor for to_status field.
+	edgeupdateeventDescToStatus := edgeupdateeventFields[4].Descriptor()
+	// edgeupdateevent.ToStatusValidator is a validator for the "to_status" field. It is called by the builders before save.
+	edgeupdateevent.ToStatusValidator = func() func(string) error {
+		validators := edgeupdateeventDescToStatus.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(to_status string) error {
+			for _, fn := range fns {
+				if err := fn(to_status); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeupdateeventDescMessage is the schema descriptor for message field.
+	edgeupdateeventDescMessage := edgeupdateeventFields[5].Descriptor()
+	// edgeupdateevent.MessageValidator is a validator for the "message" field. It is called by the builders before save.
+	edgeupdateevent.MessageValidator = edgeupdateeventDescMessage.Validators[0].(func(string) error)
+	// edgeupdateeventDescCreatedAt is the schema descriptor for created_at field.
+	edgeupdateeventDescCreatedAt := edgeupdateeventFields[6].Descriptor()
+	// edgeupdateevent.DefaultCreatedAt holds the default value on creation for the created_at field.
+	edgeupdateevent.DefaultCreatedAt = edgeupdateeventDescCreatedAt.Default.(func() time.Time)
+	// edgeupdateeventDescID is the schema descriptor for id field.
+	edgeupdateeventDescID := edgeupdateeventFields[0].Descriptor()
+	// edgeupdateevent.DefaultID holds the default value on creation for the id field.
+	edgeupdateevent.DefaultID = edgeupdateeventDescID.Default.(func() uuid.UUID)
 	edgeupdatetaskFields := schema.EdgeUpdateTask{}.Fields()
 	_ = edgeupdatetaskFields
 	// edgeupdatetaskDescEdgeCode is the schema descriptor for edge_code field.

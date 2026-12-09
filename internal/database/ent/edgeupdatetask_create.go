@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 )
 
@@ -141,6 +142,21 @@ func (_c *EdgeUpdateTaskCreate) SetNillableID(v *uuid.UUID) *EdgeUpdateTaskCreat
 // SetRelease sets the "release" edge to the EdgeRelease entity.
 func (_c *EdgeUpdateTaskCreate) SetRelease(v *EdgeRelease) *EdgeUpdateTaskCreate {
 	return _c.SetReleaseID(v.ID)
+}
+
+// AddEventIDs adds the "events" edge to the EdgeUpdateEvent entity by IDs.
+func (_c *EdgeUpdateTaskCreate) AddEventIDs(ids ...uuid.UUID) *EdgeUpdateTaskCreate {
+	_c.mutation.AddEventIDs(ids...)
+	return _c
+}
+
+// AddEvents adds the "events" edges to the EdgeUpdateEvent entity.
+func (_c *EdgeUpdateTaskCreate) AddEvents(v ...*EdgeUpdateEvent) *EdgeUpdateTaskCreate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _c.AddEventIDs(ids...)
 }
 
 // Mutation returns the EdgeUpdateTaskMutation object of the builder.
@@ -333,6 +349,22 @@ func (_c *EdgeUpdateTaskCreate) createSpec() (*EdgeUpdateTask, *sqlgraph.CreateS
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.ReleaseID = nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.EventsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

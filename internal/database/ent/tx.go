@@ -32,6 +32,8 @@ type Tx struct {
 	Edge *EdgeClient
 	// EdgeRelease is the client for interacting with the EdgeRelease builders.
 	EdgeRelease *EdgeReleaseClient
+	// EdgeUpdateEvent is the client for interacting with the EdgeUpdateEvent builders.
+	EdgeUpdateEvent *EdgeUpdateEventClient
 	// EdgeUpdateTask is the client for interacting with the EdgeUpdateTask builders.
 	EdgeUpdateTask *EdgeUpdateTaskClient
 	// Grade is the client for interacting with the Grade builders.
@@ -189,6 +191,7 @@ func (tx *Tx) init() {
 	tx.Doffing = NewDoffingClient(tx.config)
 	tx.Edge = NewEdgeClient(tx.config)
 	tx.EdgeRelease = NewEdgeReleaseClient(tx.config)
+	tx.EdgeUpdateEvent = NewEdgeUpdateEventClient(tx.config)
 	tx.EdgeUpdateTask = NewEdgeUpdateTaskClient(tx.config)
 	tx.Grade = NewGradeClient(tx.config)
 	tx.Lot = NewLotClient(tx.config)

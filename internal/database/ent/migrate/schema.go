@@ -552,6 +552,42 @@ var (
 			},
 		},
 	}
+	// EdgeUpdateEventsColumns holds the columns for the "edge_update_events" table.
+	EdgeUpdateEventsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "edge_code", Type: field.TypeString, Size: 50},
+		{Name: "from_status", Type: field.TypeString, Nullable: true, Size: 20},
+		{Name: "to_status", Type: field.TypeString, Size: 20},
+		{Name: "message", Type: field.TypeString, Nullable: true, Size: 500},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "task_id", Type: field.TypeUUID},
+	}
+	// EdgeUpdateEventsTable holds the schema information for the "edge_update_events" table.
+	EdgeUpdateEventsTable = &schema.Table{
+		Name:       "edge_update_events",
+		Columns:    EdgeUpdateEventsColumns,
+		PrimaryKey: []*schema.Column{EdgeUpdateEventsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "edge_update_events_edge_update_tasks_events",
+				Columns:    []*schema.Column{EdgeUpdateEventsColumns[6]},
+				RefColumns: []*schema.Column{EdgeUpdateTasksColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgeupdateevent_task_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeUpdateEventsColumns[6], EdgeUpdateEventsColumns[5]},
+			},
+			{
+				Name:    "edgeupdateevent_edge_code",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeUpdateEventsColumns[1]},
+			},
+		},
+	}
 	// EdgeUpdateTasksColumns holds the columns for the "edge_update_tasks" table.
 	EdgeUpdateTasksColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -989,6 +1025,7 @@ var (
 		DoffingsTable,
 		EdgesTable,
 		EdgeReleasesTable,
+		EdgeUpdateEventsTable,
 		EdgeUpdateTasksTable,
 		GradesTable,
 		LotsTable,
@@ -1007,6 +1044,7 @@ func init() {
 	BobbinsTable.ForeignKeys[2].RefTable = LotsTable
 	BobbinsTable.ForeignKeys[3].RefTable = PalletsTable
 	DoffingsTable.ForeignKeys[0].RefTable = LotsTable
+	EdgeUpdateEventsTable.ForeignKeys[0].RefTable = EdgeUpdateTasksTable
 	EdgeUpdateTasksTable.ForeignKeys[0].RefTable = EdgeReleasesTable
 	LotsTable.ForeignKeys[0].RefTable = EdgesTable
 	PalletsTable.ForeignKeys[0].RefTable = LotsTable

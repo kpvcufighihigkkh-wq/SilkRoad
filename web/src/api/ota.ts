@@ -122,6 +122,23 @@ export async function listTasks(query: TaskListQuery = {}): Promise<OTATask[]> {
   return data.data
 }
 
+/** 一条状态迁移记录（CTR-086）。 */
+export interface OTATaskEvent {
+  id: string
+  task_id: string
+  from_status?: string
+  to_status: OTATaskStatus
+  message?: string
+  created_at: string
+}
+
+export async function listTaskEvents(taskId: string): Promise<OTATaskEvent[]> {
+  const { data } = await http.get<ApiResponse<OTATaskEvent[]>>(
+    `/v1/ota/tasks/${taskId}/events`,
+  )
+  return data.data
+}
+
 /** 人类可读的字节数。 */
 export function formatBytes(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '—'

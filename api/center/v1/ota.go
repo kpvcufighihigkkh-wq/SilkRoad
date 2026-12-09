@@ -155,6 +155,22 @@ func (h *OTAHandler) ListTasks(c *gin.Context) {
 	c.JSON(http.StatusOK, api.Success(rows))
 }
 
+// ListTaskEvents godoc
+// @Summary 查询更新任务的状态轨迹
+// @Tags ota
+// @Produce json
+// @Param id path string true "任务ID"
+// @Success 200 {object} api.Response{data=[]service.OTATaskEventResponse}
+// @Router /v1/ota/tasks/{id}/events [get]
+func (h *OTAHandler) ListTaskEvents(c *gin.Context) {
+	rows, err := h.svc.ListTaskEvents(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeOTAServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, api.Success(rows))
+}
+
 // writeOTAServiceError 把 OTA 服务的错误映射为 HTTP 状态码。
 func writeOTAServiceError(c *gin.Context, err error) {
 	var svcErr *service.ServiceError

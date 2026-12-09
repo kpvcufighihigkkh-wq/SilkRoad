@@ -47,9 +47,11 @@ type EdgeUpdateTask struct {
 type EdgeUpdateTaskEdges struct {
 	// Release holds the value of the release edge.
 	Release *EdgeRelease `json:"release,omitempty"`
+	// Events holds the value of the events edge.
+	Events []*EdgeUpdateEvent `json:"events,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
+	loadedTypes [2]bool
 }
 
 // ReleaseOrErr returns the Release value or an error if the edge
@@ -61,6 +63,15 @@ func (e EdgeUpdateTaskEdges) ReleaseOrErr() (*EdgeRelease, error) {
 		return nil, &NotFoundError{label: edgerelease.Label}
 	}
 	return nil, &NotLoadedError{edge: "release"}
+}
+
+// EventsOrErr returns the Events value or an error if the edge
+// was not loaded in eager-loading.
+func (e EdgeUpdateTaskEdges) EventsOrErr() ([]*EdgeUpdateEvent, error) {
+	if e.loadedTypes[1] {
+		return e.Events, nil
+	}
+	return nil, &NotLoadedError{edge: "events"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -167,6 +178,11 @@ func (_m *EdgeUpdateTask) Value(name string) (ent.Value, error) {
 // QueryRelease queries the "release" edge of the EdgeUpdateTask entity.
 func (_m *EdgeUpdateTask) QueryRelease() *EdgeReleaseQuery {
 	return NewEdgeUpdateTaskClient(_m.config).QueryRelease(_m)
+}
+
+// QueryEvents queries the "events" edge of the EdgeUpdateTask entity.
+func (_m *EdgeUpdateTask) QueryEvents() *EdgeUpdateEventQuery {
+	return NewEdgeUpdateTaskClient(_m.config).QueryEvents(_m)
 }
 
 // Update returns a builder for updating this EdgeUpdateTask.

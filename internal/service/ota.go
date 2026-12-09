@@ -19,6 +19,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 )
 
@@ -310,6 +311,8 @@ func (s *OTAService) CreateUpdateTasks(ctx context.Context, req CreateTasksReque
 		if err != nil {
 			return nil, err
 		}
+		// 历史轨迹从创建开始记录（CTR-086）。
+		s.appendEvent(ctx, row, "", string(edgeupdatetask.StatusPending), "任务创建")
 		out = append(out, toOTATaskResponse(row))
 	}
 
@@ -491,6 +494,8 @@ func (s *OTAService) ReportTaskStatus(ctx context.Context, taskID, edgeCode, sta
 	if err != nil {
 		return nil, err
 	}
+	// 迁移轨迹只追加：任务表保留当前状态，本表回答「什么时候变成这样」。
+	s.appendEvent(ctx, row, string(task.Status), string(next), truncateServiceText(strings.TrimSpace(message), 500))
 
 	// 安装完成即视为边端已运行目标版本，顺手刷新设备版本，
 	// 免得「任务已安装」与「设备列表版本」长期不一致。
@@ -510,6 +515,76 @@ func (s *OTAService) ReportTaskStatus(ctx context.Context, taskID, edgeCode, sta
 	}
 
 	return toOTATaskResponse(row), nil
+}
+
+// OTATaskEventResponse 是一条状态迁移记录（CTR-086）。
+type OTATaskEventResponse struct {
+	ID         string    `json:"id"`
+	TaskID     string    `json:"task_id"`
+	FromStatus string    `json:"from_status,omitempty"`
+	ToStatus   string    `json:"to_status"`
+	Message    string    `json:"message,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// appendEvent 追加一条迁移记录。写失败只记日志：
+// 历史是审计增强，不能因为它让状态上报整体失败（那会让任务卡在原地）。
+func (s *OTAService) appendEvent(ctx context.Context, task *ent.EdgeUpdateTask, from, to, message string) {
+	if task == nil {
+		return
+	}
+	_, err := s.client.EdgeUpdateEvent.Create().
+		SetTaskID(task.ID).
+		SetEdgeCode(task.EdgeCode).
+		SetNillableFromStatus(nilIfEmpty(from)).
+		SetToStatus(to).
+		SetMessage(message).
+		Save(ctx)
+	if err != nil {
+		log.Printf("⚠️  写更新任务历史失败 task=%s: %v", task.ID, err)
+	}
+}
+
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// ListTaskEvents 返回任务的完整状态轨迹（按时间正序）。
+func (s *OTAService) ListTaskEvents(ctx context.Context, taskID string) ([]*OTATaskEventResponse, error) {
+	id, err := uuid.Parse(strings.TrimSpace(taskID))
+	if err != nil {
+		return nil, &ServiceError{Code: 10001, Message: "无效的任务ID"}
+	}
+	if _, err := s.client.EdgeUpdateTask.Get(ctx, id); err != nil {
+		if ent.IsNotFound(err) {
+			return nil, ErrOTATaskNotFound
+		}
+		return nil, err
+	}
+
+	rows, err := s.client.EdgeUpdateEvent.Query().
+		Where(edgeupdateevent.TaskIDEQ(id)).
+		Order(ent.Asc(edgeupdateevent.FieldCreatedAt)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]*OTATaskEventResponse, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, &OTATaskEventResponse{
+			ID:         r.ID.String(),
+			TaskID:     r.TaskID.String(),
+			FromStatus: r.FromStatus,
+			ToStatus:   r.ToStatus,
+			Message:    r.Message,
+			CreatedAt:  r.CreatedAt,
+		})
+	}
+	return out, nil
 }
 
 var otaTaskTransitions = map[edgeupdatetask.Status]map[edgeupdatetask.Status]bool{

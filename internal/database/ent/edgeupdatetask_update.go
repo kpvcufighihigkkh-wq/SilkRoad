@@ -13,6 +13,7 @@ import (
 	"entgo.io/ent/schema/field"
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdateevent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/predicate"
 )
@@ -151,6 +152,21 @@ func (_u *EdgeUpdateTaskUpdate) SetRelease(v *EdgeRelease) *EdgeUpdateTaskUpdate
 	return _u.SetReleaseID(v.ID)
 }
 
+// AddEventIDs adds the "events" edge to the EdgeUpdateEvent entity by IDs.
+func (_u *EdgeUpdateTaskUpdate) AddEventIDs(ids ...uuid.UUID) *EdgeUpdateTaskUpdate {
+	_u.mutation.AddEventIDs(ids...)
+	return _u
+}
+
+// AddEvents adds the "events" edges to the EdgeUpdateEvent entity.
+func (_u *EdgeUpdateTaskUpdate) AddEvents(v ...*EdgeUpdateEvent) *EdgeUpdateTaskUpdate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddEventIDs(ids...)
+}
+
 // Mutation returns the EdgeUpdateTaskMutation object of the builder.
 func (_u *EdgeUpdateTaskUpdate) Mutation() *EdgeUpdateTaskMutation {
 	return _u.mutation
@@ -160,6 +176,27 @@ func (_u *EdgeUpdateTaskUpdate) Mutation() *EdgeUpdateTaskMutation {
 func (_u *EdgeUpdateTaskUpdate) ClearRelease() *EdgeUpdateTaskUpdate {
 	_u.mutation.ClearRelease()
 	return _u
+}
+
+// ClearEvents clears all "events" edges to the EdgeUpdateEvent entity.
+func (_u *EdgeUpdateTaskUpdate) ClearEvents() *EdgeUpdateTaskUpdate {
+	_u.mutation.ClearEvents()
+	return _u
+}
+
+// RemoveEventIDs removes the "events" edge to EdgeUpdateEvent entities by IDs.
+func (_u *EdgeUpdateTaskUpdate) RemoveEventIDs(ids ...uuid.UUID) *EdgeUpdateTaskUpdate {
+	_u.mutation.RemoveEventIDs(ids...)
+	return _u
+}
+
+// RemoveEvents removes "events" edges to EdgeUpdateEvent entities.
+func (_u *EdgeUpdateTaskUpdate) RemoveEvents(v ...*EdgeUpdateEvent) *EdgeUpdateTaskUpdate {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveEventIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -292,6 +329,51 @@ func (_u *EdgeUpdateTaskUpdate) sqlSave(ctx context.Context) (_node int, err err
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(edgerelease.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.EventsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedEventsIDs(); len(nodes) > 0 && !_u.mutation.EventsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.EventsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
 			},
 		}
 		for _, k := range nodes {
@@ -440,6 +522,21 @@ func (_u *EdgeUpdateTaskUpdateOne) SetRelease(v *EdgeRelease) *EdgeUpdateTaskUpd
 	return _u.SetReleaseID(v.ID)
 }
 
+// AddEventIDs adds the "events" edge to the EdgeUpdateEvent entity by IDs.
+func (_u *EdgeUpdateTaskUpdateOne) AddEventIDs(ids ...uuid.UUID) *EdgeUpdateTaskUpdateOne {
+	_u.mutation.AddEventIDs(ids...)
+	return _u
+}
+
+// AddEvents adds the "events" edges to the EdgeUpdateEvent entity.
+func (_u *EdgeUpdateTaskUpdateOne) AddEvents(v ...*EdgeUpdateEvent) *EdgeUpdateTaskUpdateOne {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddEventIDs(ids...)
+}
+
 // Mutation returns the EdgeUpdateTaskMutation object of the builder.
 func (_u *EdgeUpdateTaskUpdateOne) Mutation() *EdgeUpdateTaskMutation {
 	return _u.mutation
@@ -449,6 +546,27 @@ func (_u *EdgeUpdateTaskUpdateOne) Mutation() *EdgeUpdateTaskMutation {
 func (_u *EdgeUpdateTaskUpdateOne) ClearRelease() *EdgeUpdateTaskUpdateOne {
 	_u.mutation.ClearRelease()
 	return _u
+}
+
+// ClearEvents clears all "events" edges to the EdgeUpdateEvent entity.
+func (_u *EdgeUpdateTaskUpdateOne) ClearEvents() *EdgeUpdateTaskUpdateOne {
+	_u.mutation.ClearEvents()
+	return _u
+}
+
+// RemoveEventIDs removes the "events" edge to EdgeUpdateEvent entities by IDs.
+func (_u *EdgeUpdateTaskUpdateOne) RemoveEventIDs(ids ...uuid.UUID) *EdgeUpdateTaskUpdateOne {
+	_u.mutation.RemoveEventIDs(ids...)
+	return _u
+}
+
+// RemoveEvents removes "events" edges to EdgeUpdateEvent entities.
+func (_u *EdgeUpdateTaskUpdateOne) RemoveEvents(v ...*EdgeUpdateEvent) *EdgeUpdateTaskUpdateOne {
+	ids := make([]uuid.UUID, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveEventIDs(ids...)
 }
 
 // Where appends a list predicates to the EdgeUpdateTaskUpdate builder.
@@ -611,6 +729,51 @@ func (_u *EdgeUpdateTaskUpdateOne) sqlSave(ctx context.Context) (_node *EdgeUpda
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(edgerelease.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.EventsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedEventsIDs(); len(nodes) > 0 && !_u.mutation.EventsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.EventsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   edgeupdatetask.EventsTable,
+			Columns: []string{edgeupdatetask.EventsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(edgeupdateevent.FieldID, field.TypeUUID),
 			},
 		}
 		for _, k := range nodes {

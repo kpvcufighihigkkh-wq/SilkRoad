@@ -91,6 +91,8 @@ func (EdgeUpdateTask) Edges() []ent.Edge {
 			Field("release_id").
 			Required().
 			Unique(),
+		// 状态迁移轨迹（CTR-086）：只追加，不修改。
+		edge.To("events", EdgeUpdateEvent.Type),
 	}
 }
 

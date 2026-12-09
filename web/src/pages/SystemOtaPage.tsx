@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  Descriptions,
   Form,
   Input,
   Modal,
@@ -11,6 +12,7 @@ import {
   Switch,
   Table,
   Tag,
+  Timeline,
   Typography,
   Upload,
   message,
@@ -23,12 +25,14 @@ import {
   formatBytes,
   createUpdateTasks,
   listReleases,
+  listTaskEvents,
   listTasks,
   uploadRelease,
   OTA_STATUS_COLOR,
   OTA_STATUS_LABEL,
   type OTARelease,
   type OTATask,
+  type OTATaskEvent,
   type OTATaskStatus,
 } from '@/api/ota'
 import { listEdges, type Edge } from '@/api/edges'
@@ -76,6 +80,10 @@ export default function SystemOtaPage() {
   const [statusFilter, setStatusFilter] = useState<OTATaskStatus | undefined>()
   const [edgeFilter, setEdgeFilter] = useState('')
   const [releaseFilter, setReleaseFilter] = useState<string | undefined>()
+
+  const [detailTask, setDetailTask] = useState<OTATask | null>(null)
+  const [events, setEvents] = useState<OTATaskEvent[]>([])
+  const [loadingEvents, setLoadingEvents] = useState(false)
 
   const loadReleases = useCallback(async () => {
     setLoadingReleases(true)
@@ -207,6 +215,19 @@ export default function SystemOtaPage() {
     })
   }
 
+  const openTaskDetail = async (task: OTATask) => {
+    setDetailTask(task)
+    setEvents([])
+    setLoadingEvents(true)
+    try {
+      setEvents(await listTaskEvents(task.id))
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : '加载任务轨迹失败')
+    } finally {
+      setLoadingEvents(false)
+    }
+  }
+
   const releaseColumns: ColumnsType<OTARelease> = [
     { title: '版本', dataIndex: 'version', render: (v: string) => <span className="mono">{v}</span> },
     { title: '文件', dataIndex: 'file_name', ellipsis: true },
@@ -270,6 +291,16 @@ export default function SystemOtaPage() {
       dataIndex: 'updated_at',
       width: 160,
       render: (v: string) => dayjs(v).format('YYYY-MM-DD HH:mm'),
+    },
+    {
+      title: '操作',
+      key: 'actions',
+      width: 80,
+      render: (_, t) => (
+        <Button size="small" type="link" onClick={() => void openTaskDetail(t)}>
+          轨迹
+        </Button>
+      ),
     },
   ]
 
@@ -443,6 +474,67 @@ export default function SystemOtaPage() {
             <Switch />
           </Form.Item>
         </Form>
+      </Modal>
+
+      <Modal
+        title={`任务轨迹：${detailTask?.edge_code ?? ''}`}
+        open={!!detailTask}
+        onCancel={() => setDetailTask(null)}
+        footer={
+          <Button type="primary" onClick={() => setDetailTask(null)}>
+            关闭
+          </Button>
+        }
+        width={640}
+        destroyOnHidden
+      >
+        {detailTask && (
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            <Descriptions column={2} size="small" bordered>
+              <Descriptions.Item label="版本">{detailTask.version}</Descriptions.Item>
+              <Descriptions.Item label="边端">
+                <span className="mono">{detailTask.edge_code}</span>
+              </Descriptions.Item>
+              <Descriptions.Item label="当前状态">
+                <Tag color={OTA_STATUS_COLOR[detailTask.status]}>
+                  {OTA_STATUS_LABEL[detailTask.status]}
+                </Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="强制">
+                {detailTask.forced ? <Tag color="warning">是</Tag> : '否'}
+              </Descriptions.Item>
+              <Descriptions.Item label="创建时间" span={2}>
+                {dayjs(detailTask.created_at).format('YYYY-MM-DD HH:mm:ss')}
+              </Descriptions.Item>
+            </Descriptions>
+            <Timeline
+              pending={loadingEvents ? '加载中…' : undefined}
+              items={events.map((e) => ({
+                color:
+                  e.to_status === 'failed'
+                    ? 'red'
+                    : e.to_status === 'installed'
+                      ? 'green'
+                      : 'blue',
+                children: (
+                  <Space direction="vertical" size={2}>
+                    <Text>
+                      {e.from_status
+                        ? `${OTA_STATUS_LABEL[e.from_status as OTATaskStatus] ?? e.from_status} → ${
+                            OTA_STATUS_LABEL[e.to_status] ?? e.to_status
+                          }`
+                        : OTA_STATUS_LABEL[e.to_status] ?? e.to_status}
+                    </Text>
+                    {e.message && <Text type="secondary">{e.message}</Text>}
+                    <Text type="secondary">
+                      {dayjs(e.created_at).format('YYYY-MM-DD HH:mm:ss')}
+                    </Text>
+                  </Space>
+                ),
+              }))}
+            />
+          </Space>
+        )}
       </Modal>
     </Space>
   )

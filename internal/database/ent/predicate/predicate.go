@@ -36,6 +36,9 @@ type Edge func(*sql.Selector)
 // EdgeRelease is the predicate function for edgerelease builders.
 type EdgeRelease func(*sql.Selector)
 
+// EdgeUpdateEvent is the predicate function for edgeupdateevent builders.
+type EdgeUpdateEvent func(*sql.Selector)
+
 // EdgeUpdateTask is the predicate function for edgeupdatetask builders.
 type EdgeUpdateTask func(*sql.Selector)
 
