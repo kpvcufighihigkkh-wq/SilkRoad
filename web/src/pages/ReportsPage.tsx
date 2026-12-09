@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Button,
   Card,
@@ -34,6 +34,7 @@ import {
   type QualityDistribution,
   type SpinningLineStat,
 } from '@/api/reports'
+import { useRealtime } from '@/api/realtime'
 
 const { Title } = Typography
 const { RangePicker } = DatePicker
@@ -270,12 +271,34 @@ export default function ReportsPage() {
     }
   }, [])
 
-  // 进入页面拉取一次。按 spec §5.3 不做实时刷新，只提供手动刷新按钮。
+  // 进入页面拉取一次。按 spec §5.3 不做定时刷新；数据上传落地后由
+  // WebSocket 推送触发一次重载（见下方 useRealtime）。
   useEffect(() => {
     void load(range)
     // 仅在挂载时拉取；后续区间变化由用户点「查询」触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // 数据上传落地后自动刷新（ADR-13 / FE-005）。
+  //
+  // 上报通常成批到达，500ms 内合并为一次重载：每次事件都拉三张某
+  // 百万行聚合报表，会让看板自己把数据库压满。
+  const rangeRef = useRef(range)
+  rangeRef.current = range
+  const reloadTimer = useRef<number | undefined>(undefined)
+  const { connected: realtimeConnected } = useRealtime((ev) => {
+    if (ev.type !== 'data.applied') return
+    if (reloadTimer.current) window.clearTimeout(reloadTimer.current)
+    reloadTimer.current = window.setTimeout(() => {
+      void load(rangeRef.current)
+    }, 500)
+  })
+  useEffect(
+    () => () => {
+      if (reloadTimer.current) window.clearTimeout(reloadTimer.current)
+    },
+    [],
+  )
 
   const onSearch = () => {
     if (!range?.[0] || !range?.[1]) {
@@ -319,6 +342,9 @@ export default function ReportsPage() {
           <Button icon={<ReloadOutlined />} onClick={resetRange} loading={loading}>
             最近 7 天
           </Button>
+          <Tag color={realtimeConnected ? 'green' : 'default'}>
+            {realtimeConnected ? '实时' : '实时未连接'}
+          </Tag>
         </Space>
       </Card>
 

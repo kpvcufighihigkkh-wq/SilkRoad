@@ -16,7 +16,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/v1': { target: apiTarget, changeOrigin: true },
+      // ws: true 让 /v1/ws 的 WebSocket 握手也走代理（ADR-13）。
+      '/v1': { target: apiTarget, changeOrigin: true, ws: true },
       '/health': { target: apiTarget, changeOrigin: true },
     },
   },

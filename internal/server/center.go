@@ -17,6 +17,7 @@ import (
 	centerv1 "github.com/yourusername/igh-silkroad/api/center/v1"
 	"github.com/yourusername/igh-silkroad/api/middleware"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/realtime"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/center"
 	"github.com/yourusername/igh-silkroad/internal/sync/models"
@@ -33,6 +34,8 @@ type CenterServer struct {
 	userService   *service.UserService
 	edgeService   *service.EdgeService
 	auditService  *service.AuditService
+	// hub 是 WebSocket 实时推送中心（ADR-13）。
+	hub *realtime.Hub
 }
 
 // applyTrustedProxies 用环境变量配置 Gin 的可信代理。
@@ -207,6 +210,10 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 	uploadHandler := center.NewUploadHandler(client)
 	dataProvider := center.NewBaseDataProvider(client)
 
+	// 实时推送（ADR-13）：上传落地后向看板广播 data.applied。
+	hub := realtime.NewHub()
+	uploadHandler.SetPublisher(hub.Broadcast)
+
 	// 用户服务（用于登录验证）
 	userService := service.NewUserService(client)
 
@@ -225,6 +232,7 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 		userService:   userService,
 		edgeService:   edgeService,
 		auditService:  auditService,
+		hub:           hub,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -255,6 +263,19 @@ func (s *CenterServer) registerRoutes() {
 	{
 		v1.POST("/login", s.handleLogin)
 	}
+
+	// 实时推送（ADR-13）。
+	//
+	// 浏览器的 WebSocket 握手不能自定义 Authorization 头，token 只能走
+	// 查询参数；tokenFromQuery 把它搬进标准头后，后续链路与普通管理接口
+	// 完全一致（签名、设备凭证拒绝、停用账号刷新），不单独开一套鉴权。
+	v1.GET("/ws",
+		tokenFromQuery(),
+		s.jwtMiddleware(),
+		requireUserPrincipal(),
+		s.requireActiveUser(),
+		realtime.Handler(s.hub),
+	)
 
 	// 认证路由（需要JWT，且必须是用户身份）
 	//
@@ -469,6 +490,22 @@ func (s *CenterServer) registerRoutes() {
 	{
 		edge.POST("/:code/upload", s.handleEdgeUpload)
 		edge.GET("/:code/base-data", s.handleBaseDataPull)
+	}
+}
+
+// tokenFromQuery 把 ?token= 搬到 Authorization 头。
+//
+// 只为 WebSocket 握手准备：浏览器 WebSocket API 无法设置自定义头，
+// 而 jwtMiddleware 只认标准头。查询参数里的 token 会出现在访问日志中，
+// 内网看板场景可以接受；对外暴露时应放在反向代理的日志脱敏之后。
+func tokenFromQuery() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if c.GetHeader("Authorization") == "" {
+			if token := c.Query("token"); token != "" {
+				c.Request.Header.Set("Authorization", "Bearer "+token)
+			}
+		}
+		c.Next()
 	}
 }
 

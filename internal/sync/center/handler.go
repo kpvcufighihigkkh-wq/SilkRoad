@@ -131,6 +131,8 @@ func SortEntriesByDependency(entries []models.UploadEntry) []models.UploadEntry 
 // UploadHandler 处理边端上传的数据
 type UploadHandler struct {
 	client *ent.Client
+	// publish 是实时推送回调（ADR-13）；nil 表示不推送。
+	publish func(eventType string, data any)
 }
 
 // NewUploadHandler 创建上传处理器
@@ -138,6 +140,14 @@ func NewUploadHandler(client *ent.Client) *UploadHandler {
 	return &UploadHandler{
 		client: client,
 	}
+}
+
+// SetPublisher 注入实时推送回调（ADR-13）。
+//
+// 上传处理器与 WebSocket Hub 分属不同包，用回调解耦：
+// 推送是附加能力，未注入时处理器行为不变（测试与单机模式）。
+func (h *UploadHandler) SetPublisher(publish func(eventType string, data any)) {
+	h.publish = publish
 }
 
 // HandleUpload 处理上传请求。
@@ -174,6 +184,8 @@ func (h *UploadHandler) HandleUpload(ctx context.Context, req *models.UploadRequ
 	applied := 0
 	rejected := 0
 	var errors []string
+	// 按表统计成功落地的条数，作为实时推送的载荷。
+	appliedByTable := make(map[string]int, 4)
 
 	// 按外键依赖顺序处理，避免被引用记录尚未到达
 	entries := SortEntriesByDependency(req.Entries)
@@ -185,10 +197,21 @@ func (h *UploadHandler) HandleUpload(ctx context.Context, req *models.UploadRequ
 			log.Printf("❌ Failed to apply %s %s/%s: %v", entry.Operation, entry.Table, entry.ID, err)
 		} else {
 			applied++
+			appliedByTable[entry.Table]++
 		}
 	}
 
 	log.Printf("✅ Upload processed: applied=%d, rejected=%d", applied, rejected)
+
+	// 有数据真正落地才推送：空批次或整批被拒不应让看板刷新。
+	if h.publish != nil && applied > 0 {
+		h.publish("data.applied", map[string]any{
+			"edge_id": authoritativeEdgeID.String(),
+			"applied": applied,
+			"rejected": rejected,
+			"tables":  appliedByTable,
+		})
+	}
 
 	return &models.UploadResponse{
 		Applied:  applied,
