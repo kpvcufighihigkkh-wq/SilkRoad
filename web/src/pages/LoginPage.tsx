@@ -4,6 +4,7 @@ import { LockOutlined, UserOutlined } from '@ant-design/icons'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { login } from '@/api/auth'
 import { saveSession } from '@/auth/session'
+import { useI18n } from '@/i18n'
 
 const { Title, Text } = Typography
 
@@ -16,6 +17,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const [loading, setLoading] = useState(false)
+  const { t } = useI18n()
 
   const from = (location.state as { from?: string } | null)?.from ?? '/lots'
 
@@ -24,7 +26,7 @@ export default function LoginPage() {
     try {
       const { token, user } = await login(values)
       saveSession(token, user)
-      message.success(`欢迎，${user.full_name}`)
+      message.success(t('login.welcome', { name: user.full_name }))
       navigate(from, { replace: true })
     } catch (err) {
       // 401 的 message 由后端给出（用户名或密码错误 / 用户已禁用），
@@ -46,32 +48,32 @@ export default function LoginPage() {
     >
       <Card style={{ width: 360 }}>
         <Title level={3} style={{ textAlign: 'center', marginBottom: 4 }}>
-          SilkRoad
+          {t('app.name')}
         </Title>
         <Text type="secondary" style={{ display: 'block', textAlign: 'center', marginBottom: 24 }}>
-          Center 管理后台
+          {t('app.subtitle')}
         </Text>
 
         <Form<LoginForm> layout="vertical" onFinish={onFinish} autoComplete="off">
           <Form.Item
             name="username"
-            label="用户名"
-            rules={[{ required: true, message: '请输入用户名' }]}
+            label={t('login.username')}
+            rules={[{ required: true, message: t('login.username') }]}
           >
-            <Input prefix={<UserOutlined />} placeholder="用户名" autoFocus />
+            <Input prefix={<UserOutlined />} placeholder={t('login.username')} autoFocus />
           </Form.Item>
 
           <Form.Item
             name="password"
-            label="密码"
-            rules={[{ required: true, message: '请输入密码' }]}
+            label={t('login.password')}
+            rules={[{ required: true, message: t('login.password') }]}
           >
-            <Input.Password prefix={<LockOutlined />} placeholder="密码" />
+            <Input.Password prefix={<LockOutlined />} placeholder={t('login.password')} />
           </Form.Item>
 
           <Form.Item style={{ marginBottom: 0 }}>
             <Button type="primary" htmlType="submit" block loading={loading}>
-              登录
+              {t('login.submit')}
             </Button>
           </Form.Item>
         </Form>

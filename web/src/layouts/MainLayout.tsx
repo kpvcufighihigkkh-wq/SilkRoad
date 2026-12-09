@@ -16,20 +16,13 @@ import {
   ClusterOutlined,
   UserOutlined,
 } from '@ant-design/icons'
-import { clearSession, getUser, type Role } from '@/auth/session'
+import { clearSession, getUser } from '@/auth/session'
 import { useOnlineStatus } from '@/api/online'
 import { useTheme } from '@/theme'
+import { useI18n } from '@/i18n'
 
 const { Header, Sider, Content } = Layout
 const { Text } = Typography
-
-/** 角色中文名，用于顶栏展示。 */
-const ROLE_LABEL: Record<Role, string> = {
-  admin: '管理员',
-  operator: '操作员',
-  inspector: '质检员',
-  viewer: '只读用户',
-}
 
 /**
  * 主布局：左侧导航 + 顶栏用户区。
@@ -45,6 +38,7 @@ export default function MainLayout() {
   const [collapsed, setCollapsed] = useState(false)
   const { token } = theme.useToken()
   const { mode, toggle: toggleTheme } = useTheme()
+  const { t, lang, setLang } = useI18n()
   const online = useOnlineStatus()
 
   const user = getUser()
@@ -55,22 +49,22 @@ export default function MainLayout() {
   // 因此即便有人篡改 localStorage，也拿不到管理接口的数据。
   const isAdmin = user?.role === 'admin'
   const menuItems: MenuProps['items'] = [
-    { key: '/lots', icon: <InboxOutlined />, label: '批次管理' },
-    { key: '/pallets', icon: <AppstoreOutlined />, label: '托盘管理' },
-    { key: '/barrels', icon: <ContainerOutlined />, label: '落纱桶' },
-    { key: '/cartons', icon: <InboxOutlined />, label: '纸箱' },
-    { key: '/modules', icon: <CarOutlined />, label: '吊车' },
-    { key: '/reports', icon: <BarChartOutlined />, label: '报表' },
+    { key: '/lots', icon: <InboxOutlined />, label: t('menu.lots') },
+    { key: '/pallets', icon: <AppstoreOutlined />, label: t('menu.pallets') },
+    { key: '/barrels', icon: <ContainerOutlined />, label: t('menu.barrels') },
+    { key: '/cartons', icon: <InboxOutlined />, label: t('menu.cartons') },
+    { key: '/modules', icon: <CarOutlined />, label: t('menu.modules') },
+    { key: '/reports', icon: <BarChartOutlined />, label: t('menu.reports') },
   ]
   if (isAdmin) {
     menuItems.push({
       key: 'system',
       icon: <SettingOutlined />,
-      label: '系统管理',
+      label: t('system.title'),
       children: [
-        { key: '/system/users', icon: <TeamOutlined />, label: '用户' },
-        { key: '/system/edges', icon: <ClusterOutlined />, label: '设备' },
-        { key: '/system/ota', icon: <CloudUploadOutlined />, label: '系统更新' },
+        { key: '/system/users', icon: <TeamOutlined />, label: t('system.users') },
+        { key: '/system/edges', icon: <ClusterOutlined />, label: t('system.edges') },
+        { key: '/system/ota', icon: <CloudUploadOutlined />, label: t('system.ota') },
       ],
     })
   }
@@ -122,22 +116,28 @@ export default function MainLayout() {
           }}
         >
           {/* 离线指示（FE-023）：只反映本机网络，服务端可达性由请求报错与实时标签呈现 */}
-          <Tooltip title={online ? '本机网络正常' : '本机网络已断开，数据可能无法同步'}>
+          <Tooltip title={online ? t('header.onlineTip') : t('header.offlineTip')}>
             <Tag color={online ? 'success' : 'error'} style={{ marginInlineEnd: 0 }}>
-              {online ? '在线' : '离线'}
+              {online ? t('header.online') : t('header.offline')}
             </Tag>
           </Tooltip>
 
-          <Tooltip title={mode === 'dark' ? '切换为浅色主题' : '切换为深色主题'}>
+          <Tooltip title={t('header.lang')}>
+            <Button type="text" aria-label={t('header.lang')} onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')}>
+              {lang === 'zh' ? 'EN' : '中文'}
+            </Button>
+          </Tooltip>
+
+          <Tooltip title={mode === 'dark' ? t('header.toLight') : t('header.toDark')}>
             <Button
               type="text"
-              aria-label="切换主题"
+              aria-label={t('header.toDark')}
               icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
               onClick={toggleTheme}
             />
           </Tooltip>
 
-          <Text type="secondary">{user ? ROLE_LABEL[user.role] : ''}</Text>
+          <Text type="secondary">{user ? t(`role.${user.role}`) : ''}</Text>
 
           <Dropdown
             menu={{
@@ -145,7 +145,7 @@ export default function MainLayout() {
                 {
                   key: 'logout',
                   icon: <LogoutOutlined />,
-                  label: '退出登录',
+                  label: t('header.logout'),
                   onClick: () => {
                     clearSession()
                     navigate('/login', { replace: true })
