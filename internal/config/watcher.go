@@ -205,6 +205,7 @@ func Diff(prev, next *Config) []string {
 	add(prev.OTADir != next.OTADir, "OTA_DIR")
 	add(prev.OTAHook != next.OTAHook, "OTA_HOOK")
 	add(prev.OTAPublicKey != next.OTAPublicKey, "OTA_PUBLIC_KEY")
+	add(prev.OTARollbackHook != next.OTARollbackHook, "OTA_ROLLBACK_HOOK")
 	add(prev.LogFile != next.LogFile, "LOG_FILE")
 	return out
 }

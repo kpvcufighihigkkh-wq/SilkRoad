@@ -78,3 +78,9 @@ OTA_PUBLIC_KEY: ""
 
 # 配置热更新（NFR-073）：本文件每 30 秒检查一次，内容变化时重载。
 # 可在线生效：EDGE_LOGIN_ALLOWED_CIDRS、ALARM_WEBHOOK；其余键需重启进程。
+
+# 安装失败后的本地回滚命令（EDGE-086）；留空 = 不自动回滚。
+# 执行时进程会传入 IGH_OTA_VERSION（失败的目标版本）、
+# IGH_OTA_PREVIOUS_VERSION（更新前版本）与 IGH_OTA_ROLLBACK=1。
+# 例：OTA_ROLLBACK_HOOK: "C:\igh\rollback-edge.ps1"
+OTA_ROLLBACK_HOOK: ""

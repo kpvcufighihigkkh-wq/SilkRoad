@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -18,6 +19,7 @@ import (
 	"github.com/yourusername/igh-silkroad/api/middleware"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
+	"github.com/yourusername/igh-silkroad/internal/edge/ota"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/edge/printer"
 	"github.com/yourusername/igh-silkroad/internal/edge/sorting"
@@ -49,6 +51,13 @@ type EdgeServer struct {
 	// sortingSvc 是自动分拣决策（EDGE-022）。
 	// nil 表示本边端未配置分拣分区，相关接口统一返回 503。
 	sortingSvc *sorting.Service
+
+	// otaChecker 是更新检查器（ADR-22）。nil 表示未接入（测试或纯 API 部署）。
+	otaChecker *ota.Checker
+
+	// draining 为 true 时拒绝新的写请求，等待在途请求收尾（EDGE-085）。
+	draining atomic.Bool
+	inFlight atomic.Int64
 }
 
 // NewEdgeServer 创建边端服务器
@@ -173,6 +182,88 @@ func (s *EdgeServer) AttachSorting(svc *sorting.Service) {
 	s.sortingSvc = svc
 }
 
+// AttachOTA 挂上更新检查器（ADR-22 / EDGE-094），供手动触发接口使用。
+func (s *EdgeServer) AttachOTA(checker *ota.Checker) {
+	s.otaChecker = checker
+}
+
+// drainGuard 在更新排空期间拒绝新的写请求（EDGE-085）。
+//
+// 只拦写方法：GET /health 等只读接口继续可用，便于更新脚本与看板
+// 观察状态。计数在途请求供 Drain 等待收尾。
+func (s *EdgeServer) drainGuard() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+		if s.draining.Load() {
+			c.Header("Retry-After", "5")
+			c.JSON(http.StatusServiceUnavailable,
+				api.Error(503, "边端正在安装更新，请稍后重试"))
+			c.Abort()
+			return
+		}
+		s.inFlight.Add(1)
+		defer s.inFlight.Add(-1)
+		c.Next()
+	}
+}
+
+// Drain 进入排空状态并等待在途写请求结束（EDGE-085）。
+//
+// 等待有上限：个别请求（例如打印机阻塞）不能无限拖住更新，
+// 超时后照常执行安装；未完成的请求由进程重启自然终止。
+func (s *EdgeServer) Drain(ctx context.Context) {
+	s.draining.Store(true)
+	log.Println("🛑 边端进入更新排空状态，暂停接受新的写请求")
+
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		if s.inFlight.Load() == 0 {
+			log.Println("✅ 在途请求已收尾，可以安装")
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-deadline.C:
+			log.Printf("⚠️  排空等待超时，仍有 %d 个在途请求", s.inFlight.Load())
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// Resume 退出排空状态，恢复接受写请求（安装失败时调用）。
+func (s *EdgeServer) Resume() {
+	if s.draining.Swap(false) {
+		log.Println("🟢 更新未完成，边端恢复接受写请求")
+	}
+}
+
+// handleOTAUpdateCheck 手动触发一次更新检查（EDGE-094）。
+//
+// 异步执行并立即返回：检查可能包含数十 MB 下载与安装，同步等待会让
+// 调用方超时。Checker 内部串行化，重复触发不会并发下载。
+func (s *EdgeServer) handleOTAUpdateCheck(c *gin.Context) {
+	if s.otaChecker == nil {
+		c.JSON(http.StatusServiceUnavailable, api.Error(503, "本边端未启用更新检查"))
+		return
+	}
+	go func() {
+		if _, err := s.otaChecker.Check(context.Background()); err != nil {
+			log.Printf("⚠️  手动触发更新检查失败: %v", err)
+		}
+	}()
+	c.JSON(http.StatusOK, api.Success(gin.H{"triggered": true}))
+}
+
 // AttachPrinter 挂上标签打印机管理器（EDGE-040~043）。
 //
 // 必须在 Start 之前调用；打印机的队列与消费者由管理器自己管理，
@@ -244,6 +335,8 @@ func (s *EdgeServer) checkPrinter(c *gin.Context) {
 func (s *EdgeServer) registerRoutes() {
 	// API v1路由组
 	v1 := s.router.Group("/v1")
+	// 更新排空（EDGE-085）：draining 时拒绝新的写请求并统计在途请求。
+	v1.Use(s.drainGuard())
 
 	// 公开路由（不需要认证）
 	{
@@ -411,9 +504,10 @@ func (s *EdgeServer) registerRoutes() {
 		// 数据同步
 		sync := authorized.Group("/sync")
 		{
-			sync.POST("/upload", s.handleSyncUpload)     // 上传数据到中心
-			sync.POST("/download", s.handleSyncDownload) // 从中心下载数据
-			sync.POST("/resync", s.handleSyncResync)     // 重置同步状态（failed 重传 / 全量重传）
+			sync.POST("/upload", s.handleSyncUpload)        // 上传数据到中心
+			sync.POST("/download", s.handleSyncDownload)    // 从中心下载数据
+			sync.POST("/resync", s.handleSyncResync)        // 重置同步状态（failed 重传 / 全量重传）
+			sync.POST("/ota-check", s.handleOTAUpdateCheck) // 手动触发一次更新检查（EDGE-094）
 		}
 	}
 }

@@ -86,6 +86,7 @@ var knownEnvKeys = []string{
 	"OTA_DIR",
 	"OTA_HOOK",
 	"OTA_PUBLIC_KEY",
+	"OTA_ROLLBACK_HOOK",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -161,6 +162,13 @@ type Config struct {
 	// 配置后，版本包没有签名或签名不符一律拒绝安装。
 	OTAPublicKey string
 
+	// OTARollbackHook 是安装失败后执行的本地回滚命令（EDGE-086）。
+	//
+	// 空 = 不自动回滚，只把失败原因上报中心等待人工处理。回滚命令由
+	// 现场编写（例如恢复上一个版本的备份并重启服务），本程序不猜测
+	// 安装布局；执行时通过 IGH_OTA_PREVIOUS_VERSION 告知更新前版本。
+	OTARollbackHook string
+
 	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
 	//
 	// 空列表 = 不限制，这是开发默认值；生产必须填写：边端工位账号一旦
@@ -204,6 +212,7 @@ type fileConfig struct {
 	OTADir               string  `yaml:"OTA_DIR"`
 	OTAHook              string  `yaml:"OTA_HOOK"`
 	OTAPublicKey         string  `yaml:"OTA_PUBLIC_KEY"`
+	OTARollbackHook      string  `yaml:"OTA_ROLLBACK_HOOK"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -441,6 +450,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.OTAPublicKey != "" {
 		c.OTAPublicKey = f.OTAPublicKey
 	}
+	if f.OTARollbackHook != "" {
+		c.OTARollbackHook = f.OTARollbackHook
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -477,6 +489,7 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("OTA_DIR", &c.OTADir)
 	setStr("OTA_HOOK", &c.OTAHook)
 	setStr("OTA_PUBLIC_KEY", &c.OTAPublicKey)
+	setStr("OTA_ROLLBACK_HOOK", &c.OTARollbackHook)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {

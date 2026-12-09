@@ -530,13 +530,18 @@ func run(ctx context.Context, cfg *config.Config) error {
 		Token:          centerToken,
 		Dir:            otaDir,
 		Hook:           cfg.OTAHook,
+		RollbackHook:   cfg.OTARollbackHook,
 		PublicKey:      cfg.OTAPublicKey,
 		CurrentVersion: version.Version,
 		Interval:       syncInterval,
+		// 安装前排空在途写请求、失败后恢复（EDGE-085）。
+		Drain:  edgeServer.Drain,
+		Resume: edgeServer.Resume,
 	})
 	if err != nil {
 		return fmt.Errorf("OTA 检查初始化失败: %w", err)
 	}
+	edgeServer.AttachOTA(otaChecker)
 	otaChecker.Start(ctx)
 	signNote := "仅 SHA256"
 	if cfg.OTAPublicKey != "" {
@@ -547,8 +552,11 @@ func run(ctx context.Context, cfg *config.Config) error {
 		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；未配置 OTA_HOOK，只下载校验）",
 			otaDir, version.Version, signNote)
 	default:
-		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；校验通过后执行 OTA_HOOK）",
+		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；校验通过后排空写请求并执行 OTA_HOOK）",
 			otaDir, version.Version, signNote)
+	}
+	if cfg.OTARollbackHook != "" {
+		log.Println("↩️  已配置 OTA_ROLLBACK_HOOK：安装失败时自动执行回滚命令")
 	}
 
 	// 配置热更新（NFR-073 / HA-012）。
