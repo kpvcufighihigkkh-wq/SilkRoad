@@ -304,6 +304,12 @@ func Load(path string, role Role) (*Config, error) {
 	}
 	cfg.Source = source
 
+	// 解密 ENC[...] 敏感值（NFR-072）。必须在 Validate 之前：
+	// 加密的 DATABASE_URL / JWT_SECRET 解密后才是可校验的真实值。
+	if err := cfg.resolveSecrets(); err != nil {
+		return nil, err
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
