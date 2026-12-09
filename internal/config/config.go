@@ -8,6 +8,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -87,6 +88,8 @@ var knownEnvKeys = []string{
 	"OTA_HOOK",
 	"OTA_PUBLIC_KEY",
 	"OTA_ROLLBACK_HOOK",
+	"TLS_CERT_FILE",
+	"TLS_KEY_FILE",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -177,12 +180,19 @@ type Config struct {
 	EdgeLoginAllowedCIDRs []string
 
 	// LogFile 是日志落盘目录，空 = 仅 stdout（开发默认）。
-	//
 	// 由角色各自的键填充：边端 EDGE_LOG_FILE、中心端 CENTER_LOG_FILE。
 	// 只接受「目录」这一定义：文件名由服务按角色与当天日期生成
 	// （edge-2026-12-02.log / center-2026-12-02.log），避免运维在配置里
 	// 写死文件名、跨日被覆盖。目录不可用时由启动流程报错拒绝启动。
 	LogFile string
+
+	// TLSCertFile / TLSKeyFile 是 HTTPS 服务端证书与私钥（NFR-015）。
+	//
+	// 两者要么都配、要么都不配：只配一个几乎必然是漏填，启动即失败。
+	// 配置后本进程以 HTTPS 提供服务；边端访问中心时使用 CENTER_URL 的
+	// https:// 地址，证书须由系统信任（生产用企业 CA 或公网证书）。
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 // fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
@@ -213,6 +223,8 @@ type fileConfig struct {
 	OTAHook              string  `yaml:"OTA_HOOK"`
 	OTAPublicKey         string  `yaml:"OTA_PUBLIC_KEY"`
 	OTARollbackHook      string  `yaml:"OTA_ROLLBACK_HOOK"`
+	TLSCertFile          string  `yaml:"TLS_CERT_FILE"`
+	TLSKeyFile           string  `yaml:"TLS_KEY_FILE"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -453,6 +465,12 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.OTARollbackHook != "" {
 		c.OTARollbackHook = f.OTARollbackHook
 	}
+	if f.TLSCertFile != "" {
+		c.TLSCertFile = f.TLSCertFile
+	}
+	if f.TLSKeyFile != "" {
+		c.TLSKeyFile = f.TLSKeyFile
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -490,6 +508,8 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("OTA_HOOK", &c.OTAHook)
 	setStr("OTA_PUBLIC_KEY", &c.OTAPublicKey)
 	setStr("OTA_ROLLBACK_HOOK", &c.OTARollbackHook)
+	setStr("TLS_CERT_FILE", &c.TLSCertFile)
+	setStr("TLS_KEY_FILE", &c.TLSKeyFile)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
@@ -605,9 +625,30 @@ func (c *Config) Validate() error {
 	if err := validateTrustedProxies(c.TrustedProxies); err != nil {
 		return err
 	}
+	// HTTPS 证书必须成对且可加载（NFR-015）：启动时就把配错的文件挑出来，
+	// 而不是等第一次握手失败。
+	if err := c.validateTLS(); err != nil {
+		return err
+	}
 	// 边端登录白名单与其它配置一样：写坏必须启动即失败，不能带病运行。
 	_, err := c.LoginAllowedPrefixes()
 	return err
+}
+
+// validateTLS 校验证书/私钥成对且能组成有效密钥对。
+func (c *Config) validateTLS() error {
+	cert := strings.TrimSpace(c.TLSCertFile)
+	key := strings.TrimSpace(c.TLSKeyFile)
+	if cert == "" && key == "" {
+		return nil
+	}
+	if cert == "" || key == "" {
+		return errors.New("TLS_CERT_FILE 与 TLS_KEY_FILE 必须同时配置")
+	}
+	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+		return fmt.Errorf("HTTPS 证书加载失败（TLS_CERT_FILE/TLS_KEY_FILE）: %w", err)
+	}
+	return nil
 }
 
 // LoginAllowedPrefixes 解析边端登录 IP 白名单。

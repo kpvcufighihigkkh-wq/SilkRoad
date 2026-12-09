@@ -84,3 +84,8 @@ OTA_PUBLIC_KEY: ""
 # IGH_OTA_PREVIOUS_VERSION（更新前版本）与 IGH_OTA_ROLLBACK=1。
 # 例：OTA_ROLLBACK_HOOK: "C:\igh\rollback-edge.ps1"
 OTA_ROLLBACK_HOOK: ""
+
+# HTTPS 服务端证书与私钥（NFR-015）。两者必须同时配置，否则启动即失败。
+# 边端工位浏览器改用 https:// 访问；证书须由现场机器信任。
+TLS_CERT_FILE: ""
+TLS_KEY_FILE: ""

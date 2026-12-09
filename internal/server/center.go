@@ -39,6 +39,9 @@ type CenterServer struct {
 	otaService *service.OTAService
 	// hub 是 WebSocket 实时推送中心（ADR-13）。
 	hub *realtime.Hub
+	// TLS 证书路径（NFR-015）；两者都非空时以 HTTPS 提供服务。
+	tlsCertFile string
+	tlsKeyFile  string
 	// haWritable 是读写模式开关（ADR-19）：true=RW（默认），false=RO。
 	// 由 SilkGuard 通过 /internal/ha/* 控制；单机部署始终为 true。
 	haWritable atomic.Bool
@@ -109,6 +112,8 @@ type centerOptions struct {
 	edgeTokenTTL   time.Duration
 	uiDir          string
 	otaDir         string
+	tlsCertFile    string
+	tlsKeyFile     string
 }
 
 // WithTrustedProxies 注入可信代理列表（逗号分隔的 CIDR/IP）。
@@ -130,6 +135,14 @@ func WithUIDir(dir string) CenterOption {
 // 空值时使用工作目录下的 ota：版本包必须落在固定位置，重启后还能查到。
 func WithOTADir(dir string) CenterOption {
 	return func(o *centerOptions) { o.otaDir = dir }
+}
+
+// WithTLS 启用 HTTPS（NFR-015）。两个参数必须同时非空，已由 config.Validate 保证。
+func WithTLS(certFile, keyFile string) CenterOption {
+	return func(o *centerOptions) {
+		o.tlsCertFile = certFile
+		o.tlsKeyFile = keyFile
+	}
 }
 
 // NewCenterServer 创建中心端服务器
@@ -255,6 +268,8 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 		auditService:  auditService,
 		otaService:    otaService,
 		hub:           hub,
+		tlsCertFile:   o.tlsCertFile,
+		tlsKeyFile:    o.tlsKeyFile,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -848,6 +863,10 @@ func (s *CenterServer) handleBaseDataPull(c *gin.Context) {
 
 // Start 启动服务器
 func (s *CenterServer) Start() error {
+	if s.tlsCertFile != "" && s.tlsKeyFile != "" {
+		log.Printf("🔐 Center server starting on %s (HTTPS)", s.server.Addr)
+		return s.server.ListenAndServeTLS(s.tlsCertFile, s.tlsKeyFile)
+	}
 	log.Printf("🚀 Center server starting on %s", s.server.Addr)
 	return s.server.ListenAndServe()
 }

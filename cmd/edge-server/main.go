@@ -318,6 +318,8 @@ func run(ctx context.Context, cfg *config.Config) error {
 
 	// 创建Edge服务器
 	edgeServer := server.NewEdgeServer(client, edgeID, centerURL, jwtSecret, centerToken, port, loginPrefixes...)
+	// HTTPS 服务端（NFR-015）：证书成对性已在 config.Validate 校验。
+	edgeServer.SetTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
 
 	// 同步调度器（网络故障后的兜底重试）。
 	//

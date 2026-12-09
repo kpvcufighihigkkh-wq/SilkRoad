@@ -58,6 +58,10 @@ type EdgeServer struct {
 	// draining 为 true 时拒绝新的写请求，等待在途请求收尾（EDGE-085）。
 	draining atomic.Bool
 	inFlight atomic.Int64
+
+	// TLS 证书路径（NFR-015）；两者都非空时以 HTTPS 提供服务。
+	tlsCertFile string
+	tlsKeyFile  string
 }
 
 // NewEdgeServer 创建边端服务器
@@ -185,6 +189,13 @@ func (s *EdgeServer) AttachSorting(svc *sorting.Service) {
 // AttachOTA 挂上更新检查器（ADR-22 / EDGE-094），供手动触发接口使用。
 func (s *EdgeServer) AttachOTA(checker *ota.Checker) {
 	s.otaChecker = checker
+}
+
+// SetTLS 启用 HTTPS（NFR-015）。必须在 Start 之前调用。
+// 参数成对性已由 config.Validate 保证。
+func (s *EdgeServer) SetTLS(certFile, keyFile string) {
+	s.tlsCertFile = certFile
+	s.tlsKeyFile = keyFile
 }
 
 // drainGuard 在更新排空期间拒绝新的写请求（EDGE-085）。
@@ -881,6 +892,10 @@ func (s *EdgeServer) handleSyncResync(c *gin.Context) {
 
 // Start 启动服务器
 func (s *EdgeServer) Start() error {
+	if s.tlsCertFile != "" && s.tlsKeyFile != "" {
+		log.Printf("🔐 Edge server starting on %s (HTTPS)", s.server.Addr)
+		return s.server.ListenAndServeTLS(s.tlsCertFile, s.tlsKeyFile)
+	}
 	log.Printf("🚀 Edge server starting on %s", s.server.Addr)
 	return s.server.ListenAndServe()
 }

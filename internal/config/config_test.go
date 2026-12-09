@@ -1,6 +1,13 @@
 package config
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -339,7 +346,7 @@ func TestLoadEveryEnvKey(t *testing.T) {
 	}
 }
 
-// knownEnvKeys 必须恰好是现有的 28 个键，多一个少一个都说明覆盖清单漂移。
+// knownEnvKeys 必须恰好是现有的 30 个键，多一个少一个都说明覆盖清单漂移。
 func TestKnownEnvKeysCoverage(t *testing.T) {
 	want := []string{
 		"ENV", "PORT", "JWT_SECRET", "DATABASE_URL", "DATABASE_PATH",
@@ -349,7 +356,7 @@ func TestKnownEnvKeysCoverage(t *testing.T) {
 		"EDGE_LOGIN_ALLOWED_CIDRS", "EDGE_LOG_FILE", "CENTER_LOG_FILE",
 		"EDGE_PLC_FILE", "EDGE_PRINTER_FILE", "EDGE_RETENTION_FILE",
 		"ALARM_WEBHOOK", "EDGE_SORTING_FILE", "OTA_DIR", "OTA_HOOK",
-		"OTA_PUBLIC_KEY", "OTA_ROLLBACK_HOOK",
+		"OTA_PUBLIC_KEY", "OTA_ROLLBACK_HOOK", "TLS_CERT_FILE", "TLS_KEY_FILE",
 	}
 	if len(knownEnvKeys) != len(want) {
 		t.Fatalf("knownEnvKeys 有 %d 个，want %d", len(knownEnvKeys), len(want))
@@ -468,4 +475,78 @@ func TestDefaultEdgeTokenTTLMatchesMiddleware(t *testing.T) {
 		t.Fatalf("DefaultEdgeTokenTTL = %s, want %s",
 			DefaultEdgeTokenTTL, middleware.DefaultEdgeTokenTTL)
 	}
+}
+
+// HTTPS 证书必须成对且可加载（NFR-015）：只配一个或文件写错都要启动即失败。
+func TestValidateTLS(t *testing.T) {
+	certPath, keyPath := writeSelfSignedCert(t)
+
+	cases := []struct {
+		name string
+		cert string
+		key  string
+		ok   bool
+	}{
+		{"都未配置", "", "", true},
+		{"只配证书", certPath, "", false},
+		{"只配私钥", "", keyPath, false},
+		{"文件不存在", certPath + ".nope", keyPath, false},
+		{"有效证书对", certPath, keyPath, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := validCenterConfig()
+			cfg.TLSCertFile = tc.cert
+			cfg.TLSKeyFile = tc.key
+			err := cfg.Validate()
+			if tc.ok && err != nil {
+				t.Fatalf("应通过校验: %v", err)
+			}
+			if !tc.ok && err == nil {
+				t.Fatal("应被拒绝")
+			}
+		})
+	}
+}
+
+// writeSelfSignedCert 生成一份临时自签证书，供 TLS 校验用例使用。
+func writeSelfSignedCert(t *testing.T) (certPath, keyPath string) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("生成私钥失败: %v", err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "igh-test"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatalf("签发证书失败: %v", err)
+	}
+
+	dir := t.TempDir()
+	certPath = filepath.Join(dir, "cert.pem")
+	keyPath = filepath.Join(dir, "key.pem")
+
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatalf("编码私钥失败: %v", err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
 }
