@@ -256,14 +256,19 @@ func normalizeCIDRList(items []string) []string {
 	return out
 }
 
+// ResolvePath 返回实际使用的配置文件路径：-config 优先，其次 CONFIG_FILE。
+// 两者都没有时返回空串（纯环境变量启动）。热更新监视器需要同一个路径。
+func ResolvePath(flagValue string) string {
+	if p := strings.TrimSpace(flagValue); p != "" {
+		return p
+	}
+	return strings.TrimSpace(os.Getenv("CONFIG_FILE"))
+}
+
 // LoadFromFlag 解析配置路径：-config 参数优先，其次 CONFIG_FILE 环境变量。
 // 两者都没有时返回纯环境变量配置（现有部署的启动方式）。
 func LoadFromFlag(flagValue string, role Role) (*Config, error) {
-	path := strings.TrimSpace(flagValue)
-	if path == "" {
-		path = strings.TrimSpace(os.Getenv("CONFIG_FILE"))
-	}
-	return Load(path, role)
+	return Load(ResolvePath(flagValue), role)
 }
 
 // Load 按「默认值 → YAML → 环境变量」的顺序合成配置并校验。
@@ -273,8 +278,6 @@ func LoadFromFlag(flagValue string, role Role) (*Config, error) {
 // 明确标注，启动日志能看出「文件被忽略了」，不会静默漂移。
 // 其余读取/解析错误一律返回 —— 配置写坏必须启动即失败。
 func Load(path string, role Role) (*Config, error) {
-	cfg := defaultsFor(role)
-
 	source := "环境变量"
 	if path != "" {
 		data, err := os.ReadFile(path)
@@ -284,23 +287,13 @@ func Load(path string, role Role) (*Config, error) {
 		case err != nil:
 			return nil, fmt.Errorf("读取配置文件 %s 失败: %w", path, err)
 		default:
-			fc, err := decodeFile(path, data)
-			if err != nil {
-				return nil, err
-			}
-			if err := cfg.applyFile(fc); err != nil {
-				return nil, fmt.Errorf("配置文件 %s: %w", path, err)
-			}
-			source = "文件 " + path
+			return loadFromBytes(path, data, role)
 		}
 	}
 
-	envApplied, err := cfg.applyEnv()
-	if err != nil {
+	cfg := defaultsFor(role)
+	if _, err := cfg.applyEnv(); err != nil {
 		return nil, err
-	}
-	if path != "" && !strings.Contains(source, "不存在") && envApplied {
-		source += "（环境变量覆盖）"
 	}
 	cfg.Source = source
 
@@ -310,6 +303,38 @@ func Load(path string, role Role) (*Config, error) {
 		return nil, err
 	}
 
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// loadFromBytes 从已读入的文件内容合成配置，供 Load 与热更新 Watcher 共用。
+//
+// 环境变量仍然最后覆盖：热更新时进程环境不会变，重复套用是幂等的；
+// 这样「文件改了但同名环境变量存在」时，运维看到的热更新结果与重启一致。
+func loadFromBytes(path string, data []byte, role Role) (*Config, error) {
+	cfg := defaultsFor(role)
+
+	fc, err := decodeFile(path, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.applyFile(fc); err != nil {
+		return nil, fmt.Errorf("配置文件 %s: %w", path, err)
+	}
+
+	source := "文件 " + path
+	if applied, err := cfg.applyEnv(); err != nil {
+		return nil, err
+	} else if applied {
+		source += "（环境变量覆盖）"
+	}
+	cfg.Source = source
+
+	if err := cfg.resolveSecrets(); err != nil {
+		return nil, err
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}

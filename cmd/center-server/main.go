@@ -331,6 +331,20 @@ func run(ctx context.Context, cfg *config.Config) error {
 	defer stopRetention()
 	srv.StartAuditRetention(retentionCtx, server.AuditRetentionFromEnv())
 
+	// 配置热更新（NFR-073 / NFR-074）。
+	//
+	// 中心端没有可在线生效的业务字段：端口、数据库连接、密钥都要求重启。
+	// Watcher 仍会记录变更键名与内容哈希到审计（config.reload），
+	// 让「谁在什么时候改了配置」有据可查。
+	config.NewWatcher(config.ResolvePath(*configFlag), config.RoleCenter, cfg,
+		config.DefaultWatchInterval,
+		func(_, _ *config.Config, applied, needRestart []string, hash string) {
+			srv.RecordConfigReload(hash, applied, needRestart)
+		}).Start(ctx)
+	if config.ResolvePath(*configFlag) != "" {
+		log.Printf("👀 配置热更新已启用：每 %s 检查一次配置文件", config.DefaultWatchInterval)
+	}
+
 	log.Printf("✅ Center server started on port %d", port)
 	log.Println("📖 API endpoints:")
 	log.Printf("   - Health: http://localhost:%d/health", port)

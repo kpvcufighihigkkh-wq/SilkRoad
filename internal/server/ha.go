@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/yourusername/igh-silkroad/api"
+	"github.com/yourusername/igh-silkroad/internal/service"
 )
 
 // registerHARoutes 注册 HA 内部接口。
@@ -84,4 +87,36 @@ func (s *CenterServer) handleHAStandby(c *gin.Context) {
 		log.Println("🟡 收到 SilkGuard 待机请求：中心端切换为 RO 模式，写请求将被拒绝")
 	}
 	c.JSON(http.StatusOK, api.Success(gin.H{"success": true, "mode": "RO"}))
+}
+
+// RecordConfigReload 记录一次配置热更新（NFR-074 配置版本追踪）。
+//
+// 只记变更键名与内容哈希，不记任何值：配置里可能有口令，
+// 审计表只追加、长期留存，写进去就收不回来。
+func (s *CenterServer) RecordConfigReload(hash string, applied, needRestart []string) {
+	if s == nil || s.auditService == nil {
+		return
+	}
+
+	entry := service.AuditEntry{
+		ActorUsername: "system",
+		ActorRole:     "system",
+		Action:        "config.reload",
+		ResourceType:  "config",
+		Result:        "success",
+		Method:        "SYSTEM",
+		Route:         "/config/watch",
+		StatusCode:    http.StatusOK,
+		Detail: map[string]any{
+			"hash":         hash,
+			"applied":      applied,
+			"need_restart": needRestart,
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, err := s.auditService.Record(ctx, &entry); err != nil {
+		log.Printf("⚠️  配置变更审计写入失败: %v", err)
+	}
 }

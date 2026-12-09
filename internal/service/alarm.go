@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,8 @@ import (
 type AlarmService struct {
 	client *ent.Client
 	// webhookURL 非空时，告警触发/解除会向该地址 POST 一条 JSON（CTR-063 预留）。
+	// 运行期可热更新（NFR-073），由 webhookMu 保护。
+	webhookMu  sync.RWMutex
 	webhookURL string
 	http       *http.Client
 }
@@ -218,23 +221,33 @@ func (s *AlarmService) ListAlarms(ctx context.Context, f AlarmFilter) ([]*AlarmR
 	return out, nil
 }
 
+// SetWebhook 热更新告警 Webhook 地址（NFR-073）。空字符串表示停止投递。
+func (s *AlarmService) SetWebhook(url string) {
+	s.webhookMu.Lock()
+	s.webhookURL = url
+	s.webhookMu.Unlock()
+}
+
 // notify 异步投递 Webhook。失败只记日志：通知是附加能力，
 // 不能让一次网络故障影响告警本身的落库与解除。
 func (s *AlarmService) notify(event string, a *ent.Alarm) {
-	if s.webhookURL == "" || a == nil {
+	s.webhookMu.RLock()
+	url := s.webhookURL
+	s.webhookMu.RUnlock()
+	if url == "" || a == nil {
 		return
 	}
 	payload := map[string]any{
-		"event":      event,
-		"id":         a.ID.String(),
-		"rule_code":  a.RuleCode,
-		"device":     a.Device,
-		"point":      a.Point,
-		"level":      string(a.Level),
-		"message":    a.Message,
-		"value":      a.Value,
-		"status":     string(a.Status),
-		"fired_at":   a.FiredAt.Format(time.RFC3339),
+		"event":       event,
+		"id":          a.ID.String(),
+		"rule_code":   a.RuleCode,
+		"device":      a.Device,
+		"point":       a.Point,
+		"level":       string(a.Level),
+		"message":     a.Message,
+		"value":       a.Value,
+		"status":      string(a.Status),
+		"fired_at":    a.FiredAt.Format(time.RFC3339),
 		"occurred_at": time.Now().Format(time.RFC3339),
 	}
 	body, err := json.Marshal(payload)

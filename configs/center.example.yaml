@@ -39,3 +39,13 @@ UI_DIR: web/dist
 # 边端更新包存储根目录（ADR-22 / CTR-090）。留空 = 工作目录下的 ota。
 # 上传的版本包按 版本号/文件名 隔离存放；不随配置发布，需随部署目录一起备份。
 OTA_DIR: ""
+
+# 敏感值可写成 ENC[...] 密文（NFR-072），启动时用 IGH_CONFIG_KEY 解密：
+#   IGH_CONFIG_KEY=$(config-encrypt -gen-key)
+#   config-encrypt -value 'postgres://igh:password@host:5432/igh'
+# 支持加密的键：JWT_SECRET、DATABASE_URL、CENTER_TOKEN、ALARM_WEBHOOK。
+# 密钥只放环境变量，不要写进本文件。
+
+# 配置热更新（NFR-073）：本文件每 30 秒检查一次，内容变化时重载并把
+# 变更键名 + 内容哈希写入审计（config.reload，NFR-074）。
+# 中心端没有可在线生效的字段，端口/数据库/密钥变更仍需重启进程。

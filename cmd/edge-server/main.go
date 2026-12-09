@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -331,6 +332,9 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 未配置 EDGE_PLC_FILE 时不启动采集：没接 PLC 的边端不该凭空建立
 	// 连接并在日志里刷连接失败。配置文件写坏则启动即失败——带病采集
 	// 会让现场以为"数据在来，只是慢"。
+	// alarmSvc 在块外声明：告警 Webhook 支持热更新（NFR-073），
+	// 未启用 PLC 时为 nil，热更新回调据此判断是否可应用。
+	var alarmSvc *service.AlarmService
 	if cfg.EdgePLCFile != "" {
 		plcFile, err := plc.LoadFile(cfg.EdgePLCFile)
 		if err != nil {
@@ -350,7 +354,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 		bizActions := make(chan plc.Action, 64)
 		go func() {
 			doffingSvc := service.NewDoffingService(client)
-			alarmSvc := service.NewAlarmServiceWithWebhook(client, cfg.AlarmWebhook)
+			alarmSvc = service.NewAlarmServiceWithWebhook(client, cfg.AlarmWebhook)
 			for {
 				select {
 				case <-ctx.Done():
@@ -545,6 +549,41 @@ func run(ctx context.Context, cfg *config.Config) error {
 	default:
 		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；校验通过后执行 OTA_HOOK）",
 			otaDir, version.Version, signNote)
+	}
+
+	// 配置热更新（NFR-073 / HA-012）。
+	//
+	// 只对无需重建组件的字段生效：登录 IP 白名单与告警 Webhook。
+	// 其余键记录为「需重启」，绝不静默丢弃；变更键名随日志与审计输出（NFR-074）。
+	// 纯环境变量启动时 cfgPath 为空，Watcher 是空操作。
+	watcher := config.NewWatcher(config.ResolvePath(*configFlag), config.RoleEdge, cfg,
+		config.DefaultWatchInterval, nil,
+		config.WithHotApply(func(prev, next *config.Config) []string {
+			var applied []string
+
+			if !slices.Equal(prev.EdgeLoginAllowedCIDRs, next.EdgeLoginAllowedCIDRs) {
+				prefixes, err := next.LoginAllowedPrefixes()
+				if err != nil {
+					log.Printf("⚠️  热更新登录白名单失败（保留旧值）: %v", err)
+				} else {
+					edgeServer.SetLoginAllowedPrefixes(prefixes)
+					applied = append(applied, "EDGE_LOGIN_ALLOWED_CIDRS")
+				}
+			}
+
+			if prev.AlarmWebhook != next.AlarmWebhook {
+				if alarmSvc != nil {
+					alarmSvc.SetWebhook(next.AlarmWebhook)
+					applied = append(applied, "ALARM_WEBHOOK")
+				} else {
+					log.Println("⚠️  ALARM_WEBHOOK 已变更，但本边端未启用 PLC 采集，该值不会生效")
+				}
+			}
+			return applied
+		}))
+	watcher.Start(ctx)
+	if config.ResolvePath(*configFlag) != "" {
+		log.Printf("👀 配置热更新已启用：每 %s 检查一次配置文件", config.DefaultWatchInterval)
 	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)

@@ -151,3 +151,27 @@ func TestEdgeLoginIP_NoAllowlistPermitsAny(t *testing.T) {
 		t.Fatalf("status = %d, want 200（空列表不限制）; body=%s", w.Code, w.Body.String())
 	}
 }
+
+// 运行期替换白名单必须立即生效（NFR-073 配置热更新）：
+// 先被拒绝的来源，加入白名单后可以登录；移出后再次被拒绝。
+func TestEdgeLoginIP_HotReloadAllowlist(t *testing.T) {
+	srv := newEdgeLoginIPTestServer(t) // 启动时不限制
+	seedEdgeUser(t, srv.client, "op-line1", "secret123", "operator")
+
+	body := `{"username":"op-line1","password":"secret123"}`
+
+	// 收紧为只允许 10/8。
+	srv.SetLoginAllowedPrefixes([]netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")})
+	if w := postEdgeLoginFrom(t, srv, "203.0.113.9:1234", body); w.Code != http.StatusForbidden {
+		t.Fatalf("收紧后外部来源 status = %d, want 403", w.Code)
+	}
+	if w := postEdgeLoginFrom(t, srv, "10.1.2.3:1234", body); w.Code != http.StatusOK {
+		t.Fatalf("白名单内来源 status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+
+	// 再次放宽：外部来源恢复可用。
+	srv.SetLoginAllowedPrefixes(nil)
+	if w := postEdgeLoginFrom(t, srv, "203.0.113.9:1234", body); w.Code != http.StatusOK {
+		t.Fatalf("放宽后 status = %d, want 200; body=%s", w.Code, w.Body.String())
+	}
+}

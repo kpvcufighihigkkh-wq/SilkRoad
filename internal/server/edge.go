@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -37,6 +38,8 @@ type EdgeServer struct {
 	uploader    *edge.Uploader
 
 	// loginAllowedPrefixes 是登录来源白名单（EDGE-065）。空切片表示不限制。
+	// 运行期可热更新（NFR-073），由 loginMu 保护。
+	loginMu              sync.RWMutex
 	loginAllowedPrefixes []netip.Prefix
 
 	// printerMgr 是标签打印机管理器（EDGE-040~043）。
@@ -607,19 +610,33 @@ func loginSourceAddr(r *http.Request) (netip.Addr, bool) {
 // RemoteAddr 无法解析时 fail closed：宁可拒绝，也不能在配置了白名单的
 // 情况下让一条畸形地址穿过。
 func (s *EdgeServer) loginIPAllowed(c *gin.Context) bool {
-	if len(s.loginAllowedPrefixes) == 0 {
+	s.loginMu.RLock()
+	prefixes := s.loginAllowedPrefixes
+	s.loginMu.RUnlock()
+
+	if len(prefixes) == 0 {
 		return true
 	}
 	addr, ok := loginSourceAddr(c.Request)
 	if !ok {
 		return false
 	}
-	for _, prefix := range s.loginAllowedPrefixes {
+	for _, prefix := range prefixes {
 		if prefix.Contains(addr) {
 			return true
 		}
 	}
 	return false
+}
+
+// SetLoginAllowedPrefixes 热更新登录来源白名单（NFR-073）。
+//
+// 传空切片表示取消限制。调用方必须先用 config.LoginAllowedPrefixes
+// 解析校验：这里只接收已校验的前缀，避免运行期走到「解析失败于是放行」。
+func (s *EdgeServer) SetLoginAllowedPrefixes(prefixes []netip.Prefix) {
+	s.loginMu.Lock()
+	s.loginAllowedPrefixes = prefixes
+	s.loginMu.Unlock()
 }
 
 // handleLogin 登录处理（本地用户验证）
