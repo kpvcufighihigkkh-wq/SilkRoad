@@ -184,6 +184,14 @@ func (s *PalletService) PackBobbins(ctx context.Context, palletID string, req *P
 	if target.PalletType != pallet.PalletTypeBobbin {
 		return nil, &ServiceError{Code: 30001, Message: "该托盘是 DTY 码箱类型，不能码丝锭"}
 	}
+	// 批次锁定后不再接受码垛（EDGE-034）。
+	parent, err := tx.Lot.Get(ctx, target.LotID)
+	if err != nil {
+		return nil, &ServiceError{Code: 40001, Message: "批次不存在"}
+	}
+	if parent.IsLocked {
+		return nil, &ServiceError{Code: 30001, Message: "批次已锁定，不能码垛"}
+	}
 
 	ids := make([]uuid.UUID, 0, len(req.BobbinIDs))
 	for _, raw := range req.BobbinIDs {
@@ -283,6 +291,14 @@ func (s *PalletService) PackCartons(ctx context.Context, palletID string, req *P
 	}
 	if target.PalletType != pallet.PalletTypeCarton {
 		return nil, &ServiceError{Code: 30001, Message: "该托盘是直接码锭类型，不能码纸箱"}
+	}
+	// 批次锁定后不再接受码垛（EDGE-034）。
+	parent, err := tx.Lot.Get(ctx, target.LotID)
+	if err != nil {
+		return nil, &ServiceError{Code: 40001, Message: "批次不存在"}
+	}
+	if parent.IsLocked {
+		return nil, &ServiceError{Code: 30001, Message: "批次已锁定，不能码垛"}
 	}
 
 	ids := make([]uuid.UUID, 0, len(req.CartonIDs))

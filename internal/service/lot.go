@@ -37,6 +37,8 @@ type LotResponse struct {
 	Progress        float64 `json:"progress"`
 	StartTime       *string `json:"start_time,omitempty"`
 	EndTime         *string `json:"end_time,omitempty"`
+	// IsLocked 为 true 时，该批次禁止新增落纱、码垛、装箱（EDGE-034）。
+	IsLocked        bool    `json:"is_locked"`
 	CreatedAt       string  `json:"created_at"`
 	UpdatedAt       string  `json:"updated_at"`
 }
@@ -169,7 +171,36 @@ func (s *LotService) GetLot(ctx context.Context, id string) (*LotResponse, error
 	return s.toLotResponse(lot), nil
 }
 
-// ListLots 查询批次列表。
+// SetLocked 设置批次打包锁定（EDGE-034）。
+//
+// 锁定后该批次不再接受新的落纱、码垛与装箱：现场封批时先锁批次，
+// 避免后续零散操作把已封批的数据又改掉。解锁是显式动作，
+// 不会随状态变化自动发生。
+func (s *LotService) SetLocked(ctx context.Context, id string, locked bool) (*LotResponse, error) {
+	lotID, err := uuid.Parse(id)
+	if err != nil {
+		return nil, &ServiceError{Code: 10001, Message: "无效的批次ID"}
+	}
+
+	row, err := s.client.Lot.UpdateOneID(lotID).SetIsLocked(locked).Save(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, &ServiceError{Code: 40001, Message: "批次不存在"}
+		}
+		return nil, err
+	}
+	return s.toLotResponse(row), nil
+}
+
+// IsLocked 判断批次是否锁定。批次不存在时按未锁处理并返回错误，
+// 由调用方决定如何报错 —— 各写路径有自己的错误口径。
+func (s *LotService) IsLocked(ctx context.Context, lotID uuid.UUID) (bool, error) {
+	row, err := s.client.Lot.Get(ctx, lotID)
+	if err != nil {
+		return false, err
+	}
+	return row.IsLocked, nil
+}
 //
 // 筛选参数全部可选，空串表示不过滤。keyword 模糊匹配 lot_number。
 func (s *LotService) ListLots(
@@ -244,6 +275,7 @@ func (s *LotService) toLotResponse(l *ent.Lot) *LotResponse {
 		PlannedQuantity: l.PlannedQuantity,
 		ActualQuantity:  l.ActualQuantity,
 		Progress:        progress,
+		IsLocked:        l.IsLocked,
 		CreatedAt:       l.CreatedAt.Format(time.RFC3339),
 		UpdatedAt:       l.UpdatedAt.Format(time.RFC3339),
 	}

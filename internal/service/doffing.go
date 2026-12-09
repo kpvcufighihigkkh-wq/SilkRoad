@@ -69,6 +69,19 @@ func (s *DoffingService) CreateDoffing(ctx context.Context, req *CreateDoffingRe
 		return nil, &ServiceError{Code: 10001, Message: "无效的批次ID"}
 	}
 
+	// 批次锁定后不再接受新落纱（EDGE-034）。先查再建，避免锁定批次
+	// 因为一次落纱悄悄多出一条记录。
+	parent, err := s.client.Lot.Get(ctx, lotUUID)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, &ServiceError{Code: 40001, Message: "批次不存在"}
+		}
+		return nil, err
+	}
+	if parent.IsLocked {
+		return nil, &ServiceError{Code: 30001, Message: "批次已锁定，不能新增落纱"}
+	}
+
 	var operatorUUID uuid.UUID
 	if req.OperatorID != "" {
 		operatorUUID, err = uuid.Parse(req.OperatorID)

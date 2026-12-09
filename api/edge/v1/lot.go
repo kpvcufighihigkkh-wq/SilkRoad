@@ -70,6 +70,35 @@ func (h *LotHandler) UpdateStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
+// SetLock godoc
+// @Summary 批次打包锁定/解锁
+// @Description 锁定后该批次不再接受新增落纱、码垛与装箱（EDGE-034）
+// @Tags lots
+// @Accept json
+// @Produce json
+// @Param id path string true "批次ID"
+// @Param body body object true "锁定状态"
+// @Success 200 {object} api.Response{data=service.LotResponse}
+// @Router /v1/lots/{id}/lock [patch]
+func (h *LotHandler) SetLock(c *gin.Context) {
+	var req struct {
+		// 用指针区分「没传」与「传了 false」：漏传字段不能悄悄解锁批次。
+		Locked *bool `json:"locked" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, api.Error(api.CodeParamError, "locked 字段必填"))
+		return
+	}
+
+	resp, err := h.lotService.SetLocked(c.Request.Context(), c.Param("id"), *req.Locked)
+	if err != nil {
+		respondLotError(c, err)
+		return
+	}
+
+	c.JSON(http.StatusOK, api.Success(resp))
+}
+
 // respondLotError 把服务层错误映射为 HTTP 响应（规则与其它 Edge 写接口一致）。
 func respondLotError(c *gin.Context, err error) {
 	svcErr, ok := err.(*service.ServiceError)

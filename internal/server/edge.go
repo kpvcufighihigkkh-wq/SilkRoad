@@ -257,6 +257,7 @@ func (s *EdgeServer) registerRoutes() {
 		{
 			lots.POST("", lotHandler.CreateLot)              // 创建批次并记录开工时刻
 			lots.PUT("/:id/status", lotHandler.UpdateStatus) // 状态流转（写结束时刻）
+			lots.PATCH("/:id/lock", lotHandler.SetLock)      // 打包锁定/解锁（EDGE-034）
 		}
 
 		// 落纱操作

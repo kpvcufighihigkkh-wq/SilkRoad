@@ -86,6 +86,10 @@ func (s *CartonService) CreateCarton(ctx context.Context, req *CreateCartonReque
 		return nil, &ServiceError{Code: 30001,
 			Message: "纸箱只适用于 DTY 批次，当前批次产品类型为 " + string(parent.ProductType)}
 	}
+	// 批次锁定后不再接受装箱（EDGE-034）。
+	if parent.IsLocked {
+		return nil, &ServiceError{Code: 30001, Message: "批次已锁定，不能装箱"}
+	}
 
 	capacity := req.Capacity
 	if capacity == 0 {
@@ -148,6 +152,14 @@ func (s *CartonService) PackBobbins(ctx context.Context, cartonID string, req *P
 	}
 	if target.Status != carton.StatusPacking {
 		return nil, &ServiceError{Code: 30001, Message: "只有 packing 状态的纸箱可以装箱"}
+	}
+	// 批次锁定后不再接受装箱（EDGE-034）。
+	parent, err := tx.Lot.Get(ctx, target.LotID)
+	if err != nil {
+		return nil, &ServiceError{Code: 40001, Message: "批次不存在"}
+	}
+	if parent.IsLocked {
+		return nil, &ServiceError{Code: 30001, Message: "批次已锁定，不能装箱"}
 	}
 
 	ids := make([]uuid.UUID, 0, len(req.BobbinIDs))
