@@ -19,6 +19,7 @@ import (
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/edge/printer"
+	"github.com/yourusername/igh-silkroad/internal/edge/retention"
 	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -397,6 +398,23 @@ func run(ctx context.Context, cfg *config.Config) error {
 		defer printerMgr.Close()
 		log.Printf("🖨️  标签打印已启用: %d 台打印机, %d 个模板",
 			len(pFile.Printers), len(pFile.Templates))
+	}
+
+	// 分类型保留期与自动清理（EDGE-053/054）。
+	//
+	// 未配置 EDGE_RETENTION_FILE 时不清理：保留策略属于现场运维决策，
+	// 默认自动删数据比不删更危险。配置写错启动即失败。
+	if cfg.EdgeRetentionFile != "" {
+		retFile, err := retention.LoadFile(cfg.EdgeRetentionFile)
+		if err != nil {
+			return fmt.Errorf("保留期配置加载失败: %w", err)
+		}
+		retMgr, err := retention.NewManager(db, retFile)
+		if err != nil {
+			return fmt.Errorf("保留期清理初始化失败: %w", err)
+		}
+		retMgr.Start(ctx)
+		log.Printf("🧹 保留期清理已启用（默认 %d 天，只删已同步记录）", retFile.DefaultDays)
 	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)

@@ -1,0 +1,28 @@
+# 分类型保留期与自动清理（EDGE-053 / EDGE-054）
+#
+# 用法：在边端 YAML / 环境变量里设置
+#   EDGE_RETENTION_FILE: configs/retention.yaml
+# 留空表示不自动清理。
+#
+# 安全边界：
+#   - 只删除 sync_status = synced 的记录。pending / failed 是边端唯一副本，
+#     任何配置都不会删除。
+#   - 仍有子记录引用时保留父记录（例如老托盘里还有年轻丝锭，托盘不删）。
+#   - 表名写错、天数为负会让边端启动即失败，避免"从未清理却以为在清理"。
+#
+# 天数为 0 表示该类型永久保留；未列出的类型用 default_days。
+
+default_days: 30
+
+# 清理后执行 VACUUM 回收 SQLite 文件空间，默认开启。
+vacuum: true
+
+tables:
+  # 质检记录：现场追溯周期通常更长
+  bobbin_grades: 90
+  bobbins: 30
+  cartons: 30
+  barrels: 30
+  pallets: 30
+  # 落筒记录：0 = 永不自动删除（按需改成天数）
+  doffings: 0
