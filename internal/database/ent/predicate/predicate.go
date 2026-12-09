@@ -21,6 +21,9 @@ type BobbinGrade func(*sql.Selector)
 // Carton is the predicate function for carton builders.
 type Carton func(*sql.Selector)
 
+// DefectCode is the predicate function for defectcode builders.
+type DefectCode func(*sql.Selector)
+
 // Doffing is the predicate function for doffing builders.
 type Doffing func(*sql.Selector)
 

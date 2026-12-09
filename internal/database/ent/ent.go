@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/carton"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
@@ -91,6 +92,7 @@ func checkColumn(t, c string) error {
 			bobbin.Table:        bobbin.ValidColumn,
 			bobbingrade.Table:   bobbingrade.ValidColumn,
 			carton.Table:        carton.ValidColumn,
+			defectcode.Table:    defectcode.ValidColumn,
 			doffing.Table:       doffing.ValidColumn,
 			edge.Table:          edge.ValidColumn,
 			grade.Table:         grade.ValidColumn,

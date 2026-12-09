@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/sync/models"
@@ -55,6 +56,8 @@ func (p *BaseDataProvider) getTableData(ctx context.Context, table, edgeCode str
 		return p.getSpinningLines(ctx)
 	case "grades":
 		return p.getGrades(ctx)
+	case "defect_codes":
+		return p.getDefectCodes(ctx)
 	case "edges":
 		return p.getEdges(ctx, edgeCode)
 	default:
@@ -123,6 +126,34 @@ func (p *BaseDataProvider) getGrades(ctx context.Context) ([]map[string]interfac
 		})
 	}
 
+	return result, nil
+}
+
+// getDefectCodes 获取启用的缺陷代码字典（EDGE-024）。
+//
+// 只下发启用的条目：停用是「禁止继续使用」的唯一手段，下发给边端
+// 会让现场的缺陷选择器里继续出现它。
+func (p *BaseDataProvider) getDefectCodes(ctx context.Context) ([]map[string]interface{}, error) {
+	rows, err := p.client.DefectCode.Query().
+		Where(defectcode.IsActiveEQ(true)).
+		Order(ent.Asc(defectcode.FieldSortOrder), ent.Asc(defectcode.FieldCode)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	result := make([]map[string]interface{}, 0, len(rows))
+	for _, d := range rows {
+		result = append(result, map[string]interface{}{
+			"id":         d.ID.String(),
+			"code":       d.Code,
+			"name":       d.Name,
+			"category":   d.Category,
+			"auto_grade": d.AutoGrade,
+			"sort_order": d.SortOrder,
+			"is_active":  d.IsActive,
+		})
+	}
 	return result, nil
 }
 

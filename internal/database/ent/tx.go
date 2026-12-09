@@ -22,6 +22,8 @@ type Tx struct {
 	BobbinGrade *BobbinGradeClient
 	// Carton is the client for interacting with the Carton builders.
 	Carton *CartonClient
+	// DefectCode is the client for interacting with the DefectCode builders.
+	DefectCode *DefectCodeClient
 	// Doffing is the client for interacting with the Doffing builders.
 	Doffing *DoffingClient
 	// Edge is the client for interacting with the Edge builders.
@@ -176,6 +178,7 @@ func (tx *Tx) init() {
 	tx.Bobbin = NewBobbinClient(tx.config)
 	tx.BobbinGrade = NewBobbinGradeClient(tx.config)
 	tx.Carton = NewCartonClient(tx.config)
+	tx.DefectCode = NewDefectCodeClient(tx.config)
 	tx.Doffing = NewDoffingClient(tx.config)
 	tx.Edge = NewEdgeClient(tx.config)
 	tx.Grade = NewGradeClient(tx.config)

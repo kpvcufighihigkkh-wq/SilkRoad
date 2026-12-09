@@ -11,6 +11,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/carton"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
@@ -319,6 +320,74 @@ func init() {
 	cartonDescID := cartonFields[0].Descriptor()
 	// carton.DefaultID holds the default value on creation for the id field.
 	carton.DefaultID = cartonDescID.Default.(func() uuid.UUID)
+	defectcodeFields := schema.DefectCode{}.Fields()
+	_ = defectcodeFields
+	// defectcodeDescCode is the schema descriptor for code field.
+	defectcodeDescCode := defectcodeFields[1].Descriptor()
+	// defectcode.CodeValidator is a validator for the "code" field. It is called by the builders before save.
+	defectcode.CodeValidator = func() func(string) error {
+		validators := defectcodeDescCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(code string) error {
+			for _, fn := range fns {
+				if err := fn(code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// defectcodeDescName is the schema descriptor for name field.
+	defectcodeDescName := defectcodeFields[2].Descriptor()
+	// defectcode.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	defectcode.NameValidator = func() func(string) error {
+		validators := defectcodeDescName.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(name string) error {
+			for _, fn := range fns {
+				if err := fn(name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// defectcodeDescCategory is the schema descriptor for category field.
+	defectcodeDescCategory := defectcodeFields[3].Descriptor()
+	// defectcode.CategoryValidator is a validator for the "category" field. It is called by the builders before save.
+	defectcode.CategoryValidator = defectcodeDescCategory.Validators[0].(func(string) error)
+	// defectcodeDescAutoGrade is the schema descriptor for auto_grade field.
+	defectcodeDescAutoGrade := defectcodeFields[4].Descriptor()
+	// defectcode.AutoGradeValidator is a validator for the "auto_grade" field. It is called by the builders before save.
+	defectcode.AutoGradeValidator = defectcodeDescAutoGrade.Validators[0].(func(string) error)
+	// defectcodeDescSortOrder is the schema descriptor for sort_order field.
+	defectcodeDescSortOrder := defectcodeFields[5].Descriptor()
+	// defectcode.DefaultSortOrder holds the default value on creation for the sort_order field.
+	defectcode.DefaultSortOrder = defectcodeDescSortOrder.Default.(int)
+	// defectcodeDescIsActive is the schema descriptor for is_active field.
+	defectcodeDescIsActive := defectcodeFields[6].Descriptor()
+	// defectcode.DefaultIsActive holds the default value on creation for the is_active field.
+	defectcode.DefaultIsActive = defectcodeDescIsActive.Default.(bool)
+	// defectcodeDescCreatedAt is the schema descriptor for created_at field.
+	defectcodeDescCreatedAt := defectcodeFields[7].Descriptor()
+	// defectcode.DefaultCreatedAt holds the default value on creation for the created_at field.
+	defectcode.DefaultCreatedAt = defectcodeDescCreatedAt.Default.(func() time.Time)
+	// defectcodeDescUpdatedAt is the schema descriptor for updated_at field.
+	defectcodeDescUpdatedAt := defectcodeFields[8].Descriptor()
+	// defectcode.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	defectcode.DefaultUpdatedAt = defectcodeDescUpdatedAt.Default.(func() time.Time)
+	// defectcode.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	defectcode.UpdateDefaultUpdatedAt = defectcodeDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// defectcodeDescID is the schema descriptor for id field.
+	defectcodeDescID := defectcodeFields[0].Descriptor()
+	// defectcode.DefaultID holds the default value on creation for the id field.
+	defectcode.DefaultID = defectcodeDescID.Default.(func() uuid.UUID)
 	doffingFields := schema.Doffing{}.Fields()
 	_ = doffingFields
 	// doffingDescSpinningPosition is the schema descriptor for spinning_position field.

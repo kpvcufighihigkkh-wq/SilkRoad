@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/spinningline"
 	"github.com/yourusername/igh-silkroad/internal/sync/models"
@@ -46,9 +47,10 @@ func NewSyncClient(client *ent.Client, edgeID, centerURL, token string) *SyncCli
 // baseDataTables 是本客户端拉取的表。
 //
 // spinning_lines 是机台名称的权威来源（Center 建行，Edge 从无生产者）；
-// grades 是等级编码字典。edges 不拉 —— 设备只需要自己那一行，而
-// /health 已经带上了 edge_id，没有消费方。
-var baseDataTables = []string{"spinning_lines", "grades"}
+// grades 是等级编码字典；defect_codes 是缺陷代码字典（EDGE-024）。
+// edges 不拉 —— 设备只需要自己那一行，而 /health 已经带上了 edge_id，
+// 没有消费方。
+var baseDataTables = []string{"spinning_lines", "grades", "defect_codes"}
 
 // DownloadResult 一次下载的结果。
 type DownloadResult struct {
@@ -150,6 +152,8 @@ func (c *SyncClient) applyTable(ctx context.Context, table string, rows []map[st
 		return c.applySpinningLines(ctx, rows)
 	case "grades":
 		return c.applyGrades(ctx, rows)
+	case "defect_codes":
+		return c.applyDefectCodes(ctx, rows)
 	default:
 		// 未知表不静默跳过：说明两端对 baseDataTables 的理解已经不一致，
 		// 静默忽略会让「拉到了但没落地」变成无迹可查的现象。
@@ -300,6 +304,72 @@ func (c *SyncClient) applyGrades(ctx context.Context, rows []map[string]interfac
 	}
 
 	return applied, nil
+}
+
+// applyDefectCodes 落地缺陷代码字典（EDGE-024）。
+//
+// 以 code 定位既有行（schema 里唯一）；id 沿用 Center 的 UUID，
+// 让两端对同一条字典的引用一致。Center 已停用的条目不会下发，
+// 因此这里不需要处理「删除/停用」的传播。
+func (c *SyncClient) applyDefectCodes(ctx context.Context, rows []map[string]interface{}) (int, error) {
+	applied := 0
+
+	for _, row := range rows {
+		id, err := uuid.Parse(getString(row, "id"))
+		if err != nil {
+			return applied, fmt.Errorf("invalid defect_code id %q: %w", getString(row, "id"), err)
+		}
+		code := getString(row, "code")
+		if code == "" {
+			return applied, fmt.Errorf("defect_code %s missing code", id)
+		}
+
+		existing, err := c.client.DefectCode.Query().
+			Where(defectcode.CodeEQ(code)).
+			First(ctx)
+		switch {
+		case err == nil:
+			if _, err := c.client.DefectCode.UpdateOneID(existing.ID).
+				SetName(getString(row, "name")).
+				SetSortOrder(getIntOrZero(row, "sort_order")).
+				SetIsActive(getBoolDefault(row, "is_active", true)).
+				SetNillableCategory(nilIfEmpty(getString(row, "category"))).
+				SetNillableAutoGrade(nilIfEmpty(getString(row, "auto_grade"))).
+				Save(ctx); err != nil {
+				return applied, fmt.Errorf("update defect_code %s: %w", code, err)
+			}
+		case ent.IsNotFound(err):
+			builder := c.client.DefectCode.Create().
+				SetID(id).
+				SetCode(code).
+				SetName(getString(row, "name")).
+				SetSortOrder(getIntOrZero(row, "sort_order")).
+				SetIsActive(getBoolDefault(row, "is_active", true))
+			if v := getString(row, "category"); v != "" {
+				builder.SetCategory(v)
+			}
+			if v := getString(row, "auto_grade"); v != "" {
+				builder.SetAutoGrade(v)
+			}
+			if _, err := builder.Save(ctx); err != nil {
+				return applied, fmt.Errorf("create defect_code %s: %w", code, err)
+			}
+		default:
+			return applied, fmt.Errorf("query defect_code %s: %w", code, err)
+		}
+
+		applied++
+	}
+
+	return applied, nil
+}
+
+// nilIfEmpty 把空串转为 nil，供 SetNillable* 写 NULL。
+func nilIfEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // getString 读字符串字段，缺失或类型不符时返回空串。

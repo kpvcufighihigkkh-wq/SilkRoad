@@ -324,6 +324,20 @@ func (s *CenterServer) registerRoutes() {
 			gradeDefinitions.PUT("/:id", gradeDictionaryHandler.UpdateGradeDefinition)
 		}
 
+		// 缺陷代码字典（仅管理员，EDGE-024）。
+		//
+		// 与等级字典同一套规则：写入口只在 Center、仅 admin；停用代替删除；
+		// 条目经 base-data 下发到每台边端。
+		defectCodeService := service.NewDefectCodeService(s.client)
+		defectCodeHandler := centerv1.NewDefectCodeHandler(defectCodeService)
+
+		defectCodes := authorized.Group("/defect-codes", requireRole("admin"))
+		{
+			defectCodes.GET("", defectCodeHandler.ListDefectCodes)
+			defectCodes.POST("", defectCodeHandler.CreateDefectCode)
+			defectCodes.PUT("/:id", defectCodeHandler.UpdateDefectCode)
+		}
+
 		// 落纱记录（只读）
 		//
 		// 与 Edge 侧的 /v1/doffing 分开：那边是落纱操作入口（创建/确认/取消），

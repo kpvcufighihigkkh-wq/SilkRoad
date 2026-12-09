@@ -363,6 +363,13 @@ func (s *EdgeServer) registerRoutes() {
 			reports.GET("/doffing-stats", reportHandler.DoffingStats)
 		}
 
+		// 缺陷代码字典（只读，EDGE-024）。
+		//
+		// 字典由 Center 维护、经 base-data 下发；边端只读，供质检界面取值。
+		defectCodeService := service.NewDefectCodeService(s.client)
+		defectCodeHandler := edgev1.NewEdgeDefectCodeHandler(defectCodeService)
+		authorized.GET("/defect-codes", defectCodeHandler.ListDefectCodes)
+
 		// 数据同步
 		sync := authorized.Group("/sync")
 		{

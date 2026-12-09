@@ -348,6 +348,36 @@ var (
 			},
 		},
 	}
+	// DefectCodesColumns holds the columns for the "defect_codes" table.
+	DefectCodesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "code", Type: field.TypeString, Unique: true, Size: 32},
+		{Name: "name", Type: field.TypeString, Size: 64},
+		{Name: "category", Type: field.TypeString, Nullable: true, Size: 32},
+		{Name: "auto_grade", Type: field.TypeString, Nullable: true, Size: 8},
+		{Name: "sort_order", Type: field.TypeInt, Default: 0},
+		{Name: "is_active", Type: field.TypeBool, Default: true},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// DefectCodesTable holds the schema information for the "defect_codes" table.
+	DefectCodesTable = &schema.Table{
+		Name:       "defect_codes",
+		Columns:    DefectCodesColumns,
+		PrimaryKey: []*schema.Column{DefectCodesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "defectcode_is_active",
+				Unique:  false,
+				Columns: []*schema.Column{DefectCodesColumns[6]},
+			},
+			{
+				Name:    "defectcode_category_sort_order",
+				Unique:  false,
+				Columns: []*schema.Column{DefectCodesColumns[3], DefectCodesColumns[5]},
+			},
+		},
+	}
 	// DoffingsColumns holds the columns for the "doffings" table.
 	DoffingsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -839,6 +869,7 @@ var (
 		BobbinsTable,
 		BobbinGradesTable,
 		CartonsTable,
+		DefectCodesTable,
 		DoffingsTable,
 		EdgesTable,
 		GradesTable,

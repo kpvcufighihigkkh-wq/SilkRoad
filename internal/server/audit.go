@@ -42,6 +42,8 @@ var auditRouteActions = map[string]auditAction{
 	"POST /v1/login":                   {Action: "user.login", ResourceType: "user"},
 	"POST /v1/grade-definitions":       {Action: "grade.create", ResourceType: "grade"},
 	"PUT /v1/grade-definitions/:id":    {Action: "grade.update", ResourceType: "grade"},
+	"POST /v1/defect-codes":            {Action: "defect_code.create", ResourceType: "defect_code"},
+	"PUT /v1/defect-codes/:id":         {Action: "defect_code.update", ResourceType: "defect_code"},
 	"POST /v1/users":                   {Action: "user.create", ResourceType: "user"},
 	"PUT /v1/users/:id":                {Action: "user.update", ResourceType: "user"},
 	"DELETE /v1/users/:id":             {Action: "user.delete", ResourceType: "user"},

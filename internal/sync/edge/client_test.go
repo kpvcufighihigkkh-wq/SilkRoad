@@ -23,8 +23,8 @@ func newBaseDataStub(t *testing.T, payload models.BaseDataPullResponse) *httptes
 	t.Helper()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query()["tables"]; len(got) != 2 {
-			t.Errorf("tables 参数 = %v, 期望拉取 2 张表", got)
+		if got := r.URL.Query()["tables"]; len(got) != len(baseDataTables) {
+			t.Errorf("tables 参数 = %v, 期望拉取 %d 张表（%v）", got, len(baseDataTables), baseDataTables)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(map[string]interface{}{
