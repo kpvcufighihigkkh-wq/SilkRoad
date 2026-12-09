@@ -62,3 +62,14 @@ FENCING_TIMEOUT: "10s"
 
 # 日志落盘目录；留空 = 仅 stdout。
 LOG_FILE: ""
+
+# 旧主重加入的回退命令（HA-008）。备机启动时若本机 PG 仍是 Primary，
+# 说明上次切换后原主未回退，会执行该命令（通常是 pg_rewind）。
+# 留空 = 只记录严重告警，要求人工处理。
+# 例：REWIND_COMMAND: "pg_rewind --target-pgdata=/var/lib/postgresql/data --source-server='host=192.168.1.101 port=5432 user=repl dbname=postgres'"
+REWIND_COMMAND: ""
+REWIND_TIMEOUT: "10m"
+
+# 计划内切换（HA-011）：对 ACTIVE 节点执行
+#   POST http://<本机>:8888/switchover
+# 该节点会请求对端 /promote，成功后本机降为 standby；仅接受本机与对端来源。

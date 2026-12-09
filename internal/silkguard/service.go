@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -46,15 +48,18 @@ type Service struct {
 	cfg *Config
 
 	// 可注入点（测试用）。
-	now        func() time.Time
-	runCommand func(context.Context, string) (string, error)
+	now           func() time.Time
+	runCommand    func(context.Context, string) (string, error)
+	queryRecovery func(context.Context) (bool, error)
 
-	http          *http.Client
-	db            *sql.DB
-	startedAt     time.Time
-	cancel        context.CancelFunc
-	httpServer    *http.Server
-	notifyOnStart bool
+	http       *http.Client
+	db         *sql.DB
+	startedAt  time.Time
+	cancel     context.CancelFunc
+	httpServer *http.Server
+
+	// switchMu 串行化计划内切换与被对端提升，避免两条路径同时切主。
+	switchMu sync.Mutex
 
 	mu            sync.RWMutex
 	role          Role
@@ -106,6 +111,13 @@ func (s *Service) Start() error {
 	} else if s.db == nil {
 		log.Println("⚠️  未配置 POSTGRES_DSN：提升后无法校验 PostgreSQL 是否已切主")
 	}
+	if s.cfg.RewindCommand == "" {
+		log.Println("ℹ️  未配置 REWIND_COMMAND：旧主重加入时需要人工执行 pg_rewind")
+	}
+
+	// 旧主恢复协调（HA-008）：备机启动时若本机 PG 仍是 Primary，
+	// 说明上次切换后原主尚未回退，直接加入会形成双主。
+	s.recoverOldPrimary(ctx)
 
 	// 启动时把本机角色同步给 center：备机默认 RW 会让边端误写到副本。
 	go func() {
@@ -244,7 +256,7 @@ func (s *Service) Evaluate(ctx context.Context) {
 
 	// 本机数据库健康与复制延迟。
 	if s.db != nil {
-		inRecovery, err := s.queryInRecovery(ctx)
+		inRecovery, err := s.inRecovery(ctx)
 		if err != nil {
 			log.Printf("⚠️  本机 PostgreSQL 不可用，无法提升: %v", err)
 			s.setError("本机 PostgreSQL 不可用: " + err.Error())
@@ -314,7 +326,7 @@ func (s *Service) Evaluate(ctx context.Context) {
 // promotePostgres 执行升级命令并轮询确认完成。
 func (s *Service) promotePostgres(ctx context.Context) error {
 	if s.db != nil {
-		inRecovery, err := s.queryInRecovery(ctx)
+		inRecovery, err := s.inRecovery(ctx)
 		if err == nil && !inRecovery {
 			log.Println("ℹ️  PostgreSQL 已是 Primary，跳过 pg promote")
 			return nil
@@ -334,7 +346,7 @@ func (s *Service) promotePostgres(ctx context.Context) error {
 
 	deadline := s.now().Add(s.cfg.PromoteTimeout)
 	for s.now().Before(deadline) {
-		inRecovery, err := s.queryInRecovery(ctx)
+		inRecovery, err := s.inRecovery(ctx)
 		if err == nil && !inRecovery {
 			return nil
 		}
@@ -405,7 +417,7 @@ func (s *Service) postgresInRecovery(ctx context.Context) *bool {
 	if s.db == nil {
 		return nil
 	}
-	inRecovery, err := s.queryInRecovery(ctx)
+	inRecovery, err := s.inRecovery(ctx)
 	if err != nil {
 		return nil
 	}
@@ -424,6 +436,48 @@ func (s *Service) queryInRecovery(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	return inRecovery, nil
+}
+
+// inRecovery 优先使用注入的查询函数（测试），否则查本机数据库。
+func (s *Service) inRecovery(ctx context.Context) (bool, error) {
+	if s.queryRecovery != nil {
+		return s.queryRecovery(ctx)
+	}
+	return s.queryInRecovery(ctx)
+}
+
+// recoverOldPrimary 协调旧主重加入（HA-008）。
+//
+// 备机启动时若本机 PostgreSQL 仍是 Primary，说明上次故障转移后原主
+// 没有回退；直接以备机身份提供服务会形成双主。配置了 REWIND_COMMAND
+// （通常是 pg_rewind）就自动执行一次，否则明确要求人工处理。
+func (s *Service) recoverOldPrimary(ctx context.Context) {
+	if s.cfg.Role != RoleStandby || (s.db == nil && s.queryRecovery == nil) {
+		return
+	}
+	inRec, err := s.inRecovery(ctx)
+	if err != nil {
+		log.Printf("⚠️  旧主状态检查失败: %v", err)
+		return
+	}
+	if inRec {
+		return
+	}
+
+	log.Println("🚨 本机配置为 STANDBY，但 PostgreSQL 仍是 Primary（上次切换后未回退）")
+	if strings.TrimSpace(s.cfg.RewindCommand) == "" {
+		log.Println("🚨 未配置 REWIND_COMMAND：请人工执行 pg_rewind 并重启，否则会形成双主")
+		return
+	}
+
+	cmdCtx, cancel := context.WithTimeout(ctx, s.cfg.RewindTimeout)
+	defer cancel()
+	out, err := s.runCommand(cmdCtx, s.cfg.RewindCommand)
+	if err != nil {
+		log.Printf("🚨 回退命令失败: %v %s", err, strings.TrimSpace(out))
+		return
+	}
+	log.Printf("↩️  回退命令已执行（%s）: %s", s.cfg.NodeID, strings.TrimSpace(out))
 }
 
 // replicationLag 执行配置的延迟查询；未配置或查询失败时返回 (0,false)。
@@ -477,7 +531,7 @@ func (s *Service) handleHealth(w http.ResponseWriter, r *http.Request) {
 	healthy := true
 	if s.db != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		_, err := s.queryInRecovery(ctx)
+		_, err := s.inRecovery(ctx)
 		cancel()
 		if err != nil {
 			healthy = false
@@ -509,11 +563,153 @@ func (s *Service) handleStatus(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(s.Snapshot())
 }
 
+// trustedControlSource 只接受本机回环或对端主机发起的控制请求。
+//
+// /switchover 与 /promote 会改变主备角色，不能对任意来源开放；
+// SilkGuard 没有独立的认证体系，用来源 IP 作为最小可行约束。
+func (s *Service) trustedControlSource(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+
+	u, err := url.Parse(strings.TrimSpace(s.cfg.PeerURL))
+	if err != nil || u.Hostname() == "" {
+		return false
+	}
+	peerHost := u.Hostname()
+	if peerIP := net.ParseIP(peerHost); peerIP != nil {
+		return peerIP.Equal(ip)
+	}
+	// 对端写成主机名时尽力解析；解析失败按不可信处理（fail closed）。
+	ips, err := net.LookupIP(peerHost)
+	if err != nil {
+		return false
+	}
+	for _, candidate := range ips {
+		if candidate.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// handleSwitchover 执行计划内切换（HA-011）：请求对端提升，本机降为备机。
+//
+// 只在本地 ACTIVE 时可用；对端提升失败则保持 ACTIVE，不做半切换 ——
+// 两边都停下来比维持现状更难恢复。
+func (s *Service) handleSwitchover(w http.ResponseWriter, r *http.Request) {
+	if !s.trustedControlSource(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	s.switchMu.Lock()
+	defer s.switchMu.Unlock()
+
+	if s.currentRole() != RoleActive {
+		http.Error(w, "本机不是 ACTIVE，无需切换", http.StatusConflict)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.PromoteTimeout+10*time.Second)
+	defer cancel()
+
+	if err := s.promotePeer(ctx); err != nil {
+		log.Printf("🚨 计划内切换失败，本机保持 ACTIVE: %v", err)
+		http.Error(w, "对端提升失败: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	s.mu.Lock()
+	s.role = RoleStandby
+	s.mu.Unlock()
+
+	if err := s.notifyCenter(ctx, RoleStandby); err != nil {
+		log.Printf("⚠️  计划内切换后本机 center 降为 RO 失败: %v", err)
+	}
+	log.Printf("🔁 计划内切换完成：对端已提升，本机降为 STANDBY")
+	writeJSON(w, http.StatusOK, map[string]any{"role": string(RoleStandby), "peer": "promoted"})
+}
+
+// handlePromote 接受对端的提升请求（HA-011）。
+func (s *Service) handlePromote(w http.ResponseWriter, r *http.Request) {
+	if !s.trustedControlSource(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+
+	s.switchMu.Lock()
+	defer s.switchMu.Unlock()
+
+	if s.currentRole() == RoleActive {
+		writeJSON(w, http.StatusOK, map[string]any{"role": string(RoleActive), "already": true})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.PromoteTimeout+10*time.Second)
+	defer cancel()
+
+	if err := s.promotePostgres(ctx); err != nil {
+		log.Printf("🚨 被对端要求提升，但 PostgreSQL 提升失败: %v", err)
+		http.Error(w, "PostgreSQL 提升失败: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if err := s.notifyCenter(ctx, RoleActive); err != nil {
+		log.Printf("🚨 被对端要求提升，但激活本机 center 失败: %v", err)
+		http.Error(w, "激活 center 失败: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	s.mu.Lock()
+	s.role = RoleActive
+	s.lastFailover = s.now()
+	s.mu.Unlock()
+
+	log.Println("✅ 被对端提升为 ACTIVE（计划内切换）")
+	writeJSON(w, http.StatusOK, map[string]any{"role": string(RoleActive)})
+}
+
+// promotePeer 请求对端执行提升。
+func (s *Service) promotePeer(ctx context.Context) error {
+	endpoint := strings.TrimRight(s.cfg.PeerURL, "/") + "/promote"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		body := make([]byte, 200)
+		n, _ := resp.Body.Read(body)
+		return fmt.Errorf("对端返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(body[:n])))
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(data)
+}
+
 func (s *Service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
 	mux.HandleFunc("/status", s.handleStatus)
 	mux.HandleFunc("/heartbeat", s.handleHeartbeat)
+	mux.HandleFunc("/switchover", s.handleSwitchover)
+	mux.HandleFunc("/promote", s.handlePromote)
 	return mux
 }
 

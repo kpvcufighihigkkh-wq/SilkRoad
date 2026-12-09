@@ -225,3 +225,167 @@ func TestConfigRejectsBadTimeouts(t *testing.T) {
 func writeFile(path, content string) error {
 	return os.WriteFile(path, []byte(content), 0o600)
 }
+
+// 计划内切换：请求对端提升成功后，本机降为 STANDBY 并通知 center（HA-011）。
+func TestSwitchoverPromotesPeerAndDemotesSelf(t *testing.T) {
+	peerPromotes := 0
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/promote" {
+			peerPromotes++
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer peer.Close()
+
+	standbyCalls := 0
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/ha/standby" {
+			standbyCalls++
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer center.Close()
+
+	cfg := testConfig(t, center.URL)
+	cfg.Role = RoleActive
+	cfg.PeerURL = peer.URL
+	s := newTestService(t, cfg)
+	s.role = RoleActive
+
+	req := httptest.NewRequest(http.MethodPost, "/switchover", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switchover = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if peerPromotes != 1 {
+		t.Errorf("对端 /promote 调用 %d 次, want 1", peerPromotes)
+	}
+	if got := s.CurrentRole(); got != RoleStandby {
+		t.Errorf("切换后角色 = %s, want standby", got)
+	}
+	if standbyCalls != 1 {
+		t.Errorf("center standby 调用 %d 次, want 1", standbyCalls)
+	}
+}
+
+// 对端提升失败时必须保持 ACTIVE，不做半切换。
+func TestSwitchoverKeepsActiveWhenPeerFails(t *testing.T) {
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	defer peer.Close()
+
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer center.Close()
+
+	cfg := testConfig(t, center.URL)
+	cfg.Role = RoleActive
+	cfg.PeerURL = peer.URL
+	s := newTestService(t, cfg)
+	s.role = RoleActive
+
+	req := httptest.NewRequest(http.MethodPost, "/switchover", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("对端失败时 = %d, want 502", rec.Code)
+	}
+	if got := s.CurrentRole(); got != RoleActive {
+		t.Errorf("角色 = %s, want active（不得半切换）", got)
+	}
+}
+
+// 非对端/非回环来源不得触发切换。
+func TestSwitchoverRejectsUntrustedSource(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	cfg.Role = RoleActive
+	s := newTestService(t, cfg)
+	s.role = RoleActive
+
+	req := httptest.NewRequest(http.MethodPost, "/switchover", nil)
+	req.RemoteAddr = "203.0.113.9:5000"
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("外部来源 = %d, want 403", rec.Code)
+	}
+	if got := s.CurrentRole(); got != RoleActive {
+		t.Errorf("角色被意外改变: %s", got)
+	}
+}
+
+// 接受对端提升请求：执行 pg promote 并激活本机 center。
+func TestPromoteActivatesLocalNode(t *testing.T) {
+	activateCalls := 0
+	center := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/internal/ha/activate" {
+			activateCalls++
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer center.Close()
+
+	cfg := testConfig(t, center.URL)
+	cfg.Role = RoleStandby
+	s := newTestService(t, cfg)
+
+	ran := ""
+	s.runCommand = func(_ context.Context, cmdline string) (string, error) {
+		ran = cmdline
+		return "", nil
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/promote", nil)
+	req.RemoteAddr = "127.0.0.1:5000"
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("promote = %d, want 200: %s", rec.Code, rec.Body.String())
+	}
+	if ran != "promote" {
+		t.Errorf("执行命令 = %q, want promote", ran)
+	}
+	if got := s.CurrentRole(); got != RoleActive {
+		t.Errorf("角色 = %s, want active", got)
+	}
+	if activateCalls != 1 {
+		t.Errorf("center activate 调用 %d 次, want 1", activateCalls)
+	}
+}
+
+// 备机启动时若本机 PG 仍是 Primary，配置了回退命令就执行一次（HA-008）。
+func TestRecoverOldPrimaryRunsRewind(t *testing.T) {
+	cfg := testConfig(t, "http://127.0.0.1:1")
+	cfg.Role = RoleStandby
+	cfg.RewindCommand = "rewind"
+	s := newTestService(t, cfg)
+
+	s.queryRecovery = func(context.Context) (bool, error) { return false, nil } // 不在恢复模式 = 旧主
+	ran := ""
+	s.runCommand = func(_ context.Context, cmdline string) (string, error) {
+		ran = cmdline
+		return "", nil
+	}
+
+	s.recoverOldPrimary(context.Background())
+	if ran != "rewind" {
+		t.Errorf("回退命令 = %q, want rewind", ran)
+	}
+
+	// 正常备机（在恢复模式）不得执行回退。
+	ran = ""
+	s.queryRecovery = func(context.Context) (bool, error) { return true, nil }
+	s.recoverOldPrimary(context.Background())
+	if ran != "" {
+		t.Errorf("正常备机不应执行回退，得到 %q", ran)
+	}
+}

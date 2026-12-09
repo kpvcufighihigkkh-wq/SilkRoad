@@ -60,6 +60,11 @@ type Config struct {
 	PromoteCommand string
 	// PromoteTimeout 是等待提升完成的最长时间。
 	PromoteTimeout time.Duration
+	// RewindCommand 是旧主重加入时的回退命令（HA-008，如 pg_rewind）。
+	// 空 = 只记录严重告警并等待人工处理。
+	RewindCommand string
+	// RewindTimeout 是回退命令的最长执行时间。
+	RewindTimeout time.Duration
 
 	// CenterURL 是本机 igh-center 地址。
 	CenterURL string
@@ -91,6 +96,7 @@ var envOverrides = []struct {
 	{"SILKGUARD_CENTER_URL", "CENTER_URL"},
 	{"SILKGUARD_PEER_CENTER_URL", "PEER_CENTER_URL"},
 	{"SILKGUARD_POSTGRES_DSN", "POSTGRES_DSN"},
+	{"SILKGUARD_REWIND_COMMAND", "REWIND_COMMAND"},
 }
 
 // Load 加载配置：默认值 → YAML → 环境变量，然后校验。
@@ -138,6 +144,8 @@ type fileConfig struct {
 	MaxLagBytes         *int64  `yaml:"MAX_LAG_BYTES"`
 	PromoteCommand      string  `yaml:"PROMOTE_COMMAND"`
 	PromoteTimeout      *string `yaml:"PROMOTE_TIMEOUT"`
+	RewindCommand       string  `yaml:"REWIND_COMMAND"`
+	RewindTimeout       *string `yaml:"REWIND_TIMEOUT"`
 
 	CenterURL          string `yaml:"CENTER_URL"`
 	PeerCenterURL      string `yaml:"PEER_CENTER_URL"`
@@ -210,6 +218,16 @@ func (c *Config) applyYAML(data []byte) error {
 		}
 		c.PromoteTimeout = d
 	}
+	if fc.RewindCommand != "" {
+		c.RewindCommand = fc.RewindCommand
+	}
+	if fc.RewindTimeout != nil && *fc.RewindTimeout != "" {
+		d, err := parsePositive("REWIND_TIMEOUT", *fc.RewindTimeout)
+		if err != nil {
+			return err
+		}
+		c.RewindTimeout = d
+	}
 	if fc.CenterURL != "" {
 		c.CenterURL = fc.CenterURL
 	}
@@ -262,6 +280,8 @@ func (c *Config) applyEnv() bool {
 			c.PeerCenterURL = v
 		case "POSTGRES_DSN":
 			c.PostgresDSN = v
+		case "REWIND_COMMAND":
+			c.RewindCommand = v
 		}
 		applied = true
 	}
@@ -306,6 +326,9 @@ func (c *Config) Validate() error {
 	if c.PromoteTimeout <= 0 {
 		return fmt.Errorf("PROMOTE_TIMEOUT 必须为正数，当前为 %s", c.PromoteTimeout)
 	}
+	if c.RewindTimeout <= 0 {
+		return fmt.Errorf("REWIND_TIMEOUT 必须为正数，当前为 %s", c.RewindTimeout)
+	}
 	if c.FencingTimeout <= 0 {
 		return fmt.Errorf("FENCING_TIMEOUT 必须为正数，当前为 %s", c.FencingTimeout)
 	}
@@ -347,6 +370,7 @@ func defaults() *Config {
 		HeartbeatTimeout:   10 * time.Second,
 		MaxLagBytes:        10 << 20,
 		PromoteTimeout:     30 * time.Second,
+		RewindTimeout:      10 * time.Minute,
 		CenterURL:          "http://localhost:8201",
 		CenterHealthPath:   "/health",
 		CenterActivatePath: "/internal/ha/activate",
