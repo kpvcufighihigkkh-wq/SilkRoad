@@ -88,3 +88,16 @@ rules:
       line_number: LINE-A
       lot_number: FDY-2026-001   # 可省略
       position: 1
+
+  # 阈值告警（ADR-16）：条件成立生成告警，解除时一并解除。
+  # 同一规则的活跃告警只会有一条，反复命中只刷新触发值。
+  # level 取 info / warning / critical，默认 warning。
+  - code: TMP-HIGH-01
+    device: winder-PLC01
+    point: status/Count
+    op: gt
+    value: 1000
+    message: 产量计数超阈值
+    action:
+      type: alarm
+      level: warning

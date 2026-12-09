@@ -363,6 +363,19 @@ func (s *EdgeServer) registerRoutes() {
 			reports.GET("/doffing-stats", reportHandler.DoffingStats)
 		}
 
+		// 阈值告警（ADR-16 / CTR-060~062）。
+		//
+		// 告警由 PLC 规则动作产生；这里提供查询与人工解除。
+		// Webhook 出口（CTR-063）由 ALARM_WEBHOOK 配置启用。
+		alarmService := service.NewAlarmService(s.client)
+		alarmHandler := edgev1.NewAlarmHandler(alarmService)
+
+		alarms := authorized.Group("/alarms")
+		{
+			alarms.GET("", alarmHandler.ListAlarms)
+			alarms.POST("/:id/resolve", alarmHandler.ResolveAlarm)
+		}
+
 		// 缺陷代码字典（只读，EDGE-024）。
 		//
 		// 字典由 Center 维护、经 base-data 下发；边端只读，供质检界面取值。

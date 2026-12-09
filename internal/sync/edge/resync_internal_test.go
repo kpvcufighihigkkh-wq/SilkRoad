@@ -180,6 +180,20 @@ func TestResync_EveryCollectableTableIsResettable(t *testing.T) {
 			}
 			return row.ID
 		},
+		// 告警无外键：直接建一行 failed 记录。
+		"alarms": func() uuid.UUID {
+			row, err := client.Alarm.Create().
+				SetRuleCode("ALM-RESYNC-BIND").
+				SetDevice("plc-resync").
+				SetPoint("status/Alarm").
+				SetSyncStatus("failed").
+				SetSyncRetryCount(maxRetryCount).
+				Save(ctx)
+			if err != nil {
+				t.Fatalf("seed alarm: %v", err)
+			}
+			return row.ID
+		},
 	}
 
 	collectable := make([]string, 0, 4)
@@ -336,6 +350,12 @@ func reloadSyncState(t *testing.T, client *ent.Client, ctx context.Context, tabl
 		row, err := client.BobbinGrade.Get(ctx, id)
 		if err != nil {
 			t.Fatalf("reload bobbin_grades: %v", err)
+		}
+		return string(row.SyncStatus), row.SyncRetryCount
+	case "alarms":
+		row, err := client.Alarm.Get(ctx, id)
+		if err != nil {
+			t.Fatalf("reload alarms: %v", err)
 		}
 		return string(row.SyncStatus), row.SyncRetryCount
 	}

@@ -24,10 +24,11 @@ type Rule struct {
 
 // RuleAction 是规则命中的业务动作。
 //
-// 目前只支持 doffing（自动落纱）：PLC 的落纱请求位成立时，
-// 按配置的线体与批次创建一条落纱记录。
+// 支持两类：
+//   - doffing：落纱请求位成立时按配置的线体与批次创建一条落纱记录（EDGE-014）；
+//   - alarm：条件成立生成阈值告警，解除时一并解除（ADR-16 / CTR-060）。
 type RuleAction struct {
-	// Type 只接受 doffing；空值等价于不配置动作。
+	// Type 接受 doffing / alarm；空值等价于不配置动作。
 	Type string `yaml:"type" json:"type"`
 	// LineNumber 是 spinning_lines.line_number，不是 UUID：
 	// 点表由现场维护，写业务编码比写 UUID 更不容易抄错。
@@ -36,10 +37,15 @@ type RuleAction struct {
 	LotNumber string `yaml:"lot_number" json:"lot_number,omitempty"`
 	// Position 是落纱位号（1 起）。
 	Position int `yaml:"position" json:"position"`
+	// Level 是告警级别（info/warning/critical），仅 alarm 使用；空值取 warning。
+	Level string `yaml:"level" json:"level,omitempty"`
 }
 
-// ActionDoffing 是 RuleAction.Type 的唯一取值。
-const ActionDoffing = "doffing"
+// RuleAction 支持的取值。
+const (
+	ActionDoffing = "doffing"
+	ActionAlarm   = "alarm"
+)
 
 // Action 是规则命中后的动作描述。
 type Action struct {
@@ -128,8 +134,15 @@ func (a *RuleAction) validate(ruleCode string) error {
 			return fmt.Errorf("plc rule %q: action doffing 需要 position >= 1", ruleCode)
 		}
 		return nil
+	case ActionAlarm:
+		switch a.Level {
+		case "", "info", "warning", "critical":
+			return nil
+		default:
+			return fmt.Errorf("plc rule %q: action alarm 的 level 只接受 info/warning/critical", ruleCode)
+		}
 	default:
-		return fmt.Errorf("plc rule %q: unsupported action type %q（目前仅 doffing）", ruleCode, a.Type)
+		return fmt.Errorf("plc rule %q: unsupported action type %q（目前仅 doffing / alarm）", ruleCode, a.Type)
 	}
 }
 

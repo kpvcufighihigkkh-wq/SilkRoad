@@ -404,6 +404,14 @@ func (s *CenterServer) registerRoutes() {
 			reports.GET("/production-overview", reportHandler.ProductionOverview)
 		}
 
+		// 告警历史（CTR-062，全部已登录角色，只读）。
+		//
+		// 告警由边端产生并上传；Center 不提供触发/解除入口 ——
+		// 解除是现场动作，在边端完成，避免两边状态各说各话。
+		alarmService := service.NewAlarmService(s.client)
+		alarmHandler := centerv1.NewCenterAlarmHandler(alarmService)
+		authorized.GET("/alarms", alarmHandler.ListAlarms)
+
 		// 用户管理（仅管理员）
 		userService := service.NewUserService(s.client)
 		userHandler := centerv1.NewUserHandler(userService)

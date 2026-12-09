@@ -81,6 +81,7 @@ var knownEnvKeys = []string{
 	"EDGE_PLC_FILE",
 	"EDGE_PRINTER_FILE",
 	"EDGE_RETENTION_FILE",
+	"ALARM_WEBHOOK",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -125,6 +126,12 @@ type Config struct {
 	// 空 = 不自动清理。清理只删已同步的旧记录，未同步数据永不删除。
 	EdgeRetentionFile string
 
+	// AlarmWebhook 是告警 Webhook 接收地址（ADR-16 / CTR-063）。
+	//
+	// 空 = 不投递。触发与解除都会 POST 一条 JSON；投递失败只记日志，
+	// 不影响告警落库与解除。
+	AlarmWebhook string
+
 	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
 	//
 	// 空列表 = 不限制，这是开发默认值；生产必须填写：边端工位账号一旦
@@ -163,6 +170,7 @@ type fileConfig struct {
 	EdgePLCFile          string  `yaml:"EDGE_PLC_FILE"`
 	EdgePrinterFile      string  `yaml:"EDGE_PRINTER_FILE"`
 	EdgeRetentionFile    string  `yaml:"EDGE_RETENTION_FILE"`
+	AlarmWebhook         string  `yaml:"ALARM_WEBHOOK"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -354,6 +362,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgeRetentionFile != "" {
 		c.EdgeRetentionFile = f.EdgeRetentionFile
 	}
+	if f.AlarmWebhook != "" {
+		c.AlarmWebhook = f.AlarmWebhook
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -385,6 +396,7 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("EDGE_PLC_FILE", &c.EdgePLCFile)
 	setStr("EDGE_PRINTER_FILE", &c.EdgePrinterFile)
 	setStr("EDGE_RETENTION_FILE", &c.EdgeRetentionFile)
+	setStr("ALARM_WEBHOOK", &c.AlarmWebhook)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {

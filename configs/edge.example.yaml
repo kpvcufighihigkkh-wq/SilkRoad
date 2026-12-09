@@ -49,3 +49,8 @@ EDGE_BOOTSTRAP_DISABLE: false
 # 空列表 = 不限制来源，仅供开发使用；生产必须填写工位网段。
 # 例：EDGE_LOGIN_ALLOWED_CIDRS: "10.0.0.0/8,192.168.30.0/24"
 EDGE_LOGIN_ALLOWED_CIDRS: []
+
+# 告警 Webhook 地址（ADR-16 / CTR-063）。留空 = 不投递。
+# 告警触发与解除都会 POST 一条 JSON；投递失败只记日志，不影响告警落库。
+# 例：ALARM_WEBHOOK: "http://192.168.2.50:9000/hooks/igh-alarm"
+ALARM_WEBHOOK: ""

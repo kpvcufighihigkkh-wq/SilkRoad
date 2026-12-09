@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/yourusername/igh-silkroad/internal/database/ent/alarm"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
@@ -212,6 +213,17 @@ func (u *Uploader) resetOneTable(ctx context.Context, table string, opts resetOp
 				bobbingrade.SyncRetryCountGTE(maxRetryCount),
 				bobbingrade.Or, bobbingrade.And, extra)).
 			SetSyncStatus(bobbingrade.SyncStatusPending).
+			SetSyncRetryCount(0).
+			ClearSyncedAt().
+			Save(ctx)
+	case "alarms":
+		return u.client.Alarm.Update().
+			Where(orRetryExhausted(
+				alarm.SyncStatusEQ(alarm.SyncStatus(opts.status)),
+				alarm.SyncStatusEQ(alarm.SyncStatusPending),
+				alarm.SyncRetryCountGTE(maxRetryCount),
+				alarm.Or, alarm.And, extra)).
+			SetSyncStatus(alarm.SyncStatusPending).
 			SetSyncRetryCount(0).
 			ClearSyncedAt().
 			Save(ctx)

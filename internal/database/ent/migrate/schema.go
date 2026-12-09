@@ -8,6 +8,53 @@ import (
 )
 
 var (
+	// AlarmsColumns holds the columns for the "alarms" table.
+	AlarmsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "edge_id", Type: field.TypeUUID, Nullable: true},
+		{Name: "rule_code", Type: field.TypeString, Size: 64},
+		{Name: "device", Type: field.TypeString, Size: 64},
+		{Name: "point", Type: field.TypeString, Size: 128},
+		{Name: "level", Type: field.TypeEnum, Enums: []string{"info", "warning", "critical"}, Default: "warning"},
+		{Name: "message", Type: field.TypeString, Nullable: true, Size: 255},
+		{Name: "value", Type: field.TypeString, Nullable: true, Size: 64},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"active", "resolved"}, Default: "active"},
+		{Name: "fired_at", Type: field.TypeTime},
+		{Name: "resolved_at", Type: field.TypeTime, Nullable: true},
+		{Name: "sync_status", Type: field.TypeEnum, Enums: []string{"pending", "synced", "failed"}, Default: "pending"},
+		{Name: "synced_at", Type: field.TypeTime, Nullable: true},
+		{Name: "sync_retry_count", Type: field.TypeInt, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// AlarmsTable holds the schema information for the "alarms" table.
+	AlarmsTable = &schema.Table{
+		Name:       "alarms",
+		Columns:    AlarmsColumns,
+		PrimaryKey: []*schema.Column{AlarmsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "alarm_rule_code_device_point",
+				Unique:  false,
+				Columns: []*schema.Column{AlarmsColumns[2], AlarmsColumns[3], AlarmsColumns[4]},
+			},
+			{
+				Name:    "alarm_status",
+				Unique:  false,
+				Columns: []*schema.Column{AlarmsColumns[8]},
+			},
+			{
+				Name:    "alarm_fired_at",
+				Unique:  false,
+				Columns: []*schema.Column{AlarmsColumns[9]},
+			},
+			{
+				Name:    "alarm_sync_status",
+				Unique:  false,
+				Columns: []*schema.Column{AlarmsColumns[11]},
+			},
+		},
+	}
 	// AuditLogsColumns holds the columns for the "audit_logs" table.
 	AuditLogsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -864,6 +911,7 @@ var (
 	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
+		AlarmsTable,
 		AuditLogsTable,
 		BarrelsTable,
 		BobbinsTable,

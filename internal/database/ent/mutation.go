@@ -12,6 +12,7 @@ import (
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
 	"github.com/google/uuid"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/alarm"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/auditlog"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
@@ -39,6 +40,7 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
+	TypeAlarm         = "Alarm"
 	TypeAuditLog      = "AuditLog"
 	TypeBarrel        = "Barrel"
 	TypeBobbin        = "Bobbin"
@@ -55,6 +57,1228 @@ const (
 	TypeSpinningLine  = "SpinningLine"
 	TypeUser          = "User"
 )
+
+// AlarmMutation represents an operation that mutates the Alarm nodes in the graph.
+type AlarmMutation struct {
+	config
+	op                  Op
+	typ                 string
+	id                  *uuid.UUID
+	edge_id             *uuid.UUID
+	rule_code           *string
+	device              *string
+	point               *string
+	level               *alarm.Level
+	message             *string
+	value               *string
+	status              *alarm.Status
+	fired_at            *time.Time
+	resolved_at         *time.Time
+	sync_status         *alarm.SyncStatus
+	synced_at           *time.Time
+	sync_retry_count    *int
+	addsync_retry_count *int
+	created_at          *time.Time
+	updated_at          *time.Time
+	clearedFields       map[string]struct{}
+	done                bool
+	oldValue            func(context.Context) (*Alarm, error)
+	predicates          []predicate.Alarm
+}
+
+var _ ent.Mutation = (*AlarmMutation)(nil)
+
+// alarmOption allows management of the mutation configuration using functional options.
+type alarmOption func(*AlarmMutation)
+
+// newAlarmMutation creates new mutation for the Alarm entity.
+func newAlarmMutation(c config, op Op, opts ...alarmOption) *AlarmMutation {
+	m := &AlarmMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeAlarm,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withAlarmID sets the ID field of the mutation.
+func withAlarmID(id uuid.UUID) alarmOption {
+	return func(m *AlarmMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *Alarm
+		)
+		m.oldValue = func(ctx context.Context) (*Alarm, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().Alarm.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withAlarm sets the old Alarm of the mutation.
+func withAlarm(node *Alarm) alarmOption {
+	return func(m *AlarmMutation) {
+		m.oldValue = func(context.Context) (*Alarm, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m AlarmMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m AlarmMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of Alarm entities.
+func (m *AlarmMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *AlarmMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *AlarmMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().Alarm.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetEdgeID sets the "edge_id" field.
+func (m *AlarmMutation) SetEdgeID(u uuid.UUID) {
+	m.edge_id = &u
+}
+
+// EdgeID returns the value of the "edge_id" field in the mutation.
+func (m *AlarmMutation) EdgeID() (r uuid.UUID, exists bool) {
+	v := m.edge_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgeID returns the old "edge_id" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldEdgeID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgeID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgeID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgeID: %w", err)
+	}
+	return oldValue.EdgeID, nil
+}
+
+// ClearEdgeID clears the value of the "edge_id" field.
+func (m *AlarmMutation) ClearEdgeID() {
+	m.edge_id = nil
+	m.clearedFields[alarm.FieldEdgeID] = struct{}{}
+}
+
+// EdgeIDCleared returns if the "edge_id" field was cleared in this mutation.
+func (m *AlarmMutation) EdgeIDCleared() bool {
+	_, ok := m.clearedFields[alarm.FieldEdgeID]
+	return ok
+}
+
+// ResetEdgeID resets all changes to the "edge_id" field.
+func (m *AlarmMutation) ResetEdgeID() {
+	m.edge_id = nil
+	delete(m.clearedFields, alarm.FieldEdgeID)
+}
+
+// SetRuleCode sets the "rule_code" field.
+func (m *AlarmMutation) SetRuleCode(s string) {
+	m.rule_code = &s
+}
+
+// RuleCode returns the value of the "rule_code" field in the mutation.
+func (m *AlarmMutation) RuleCode() (r string, exists bool) {
+	v := m.rule_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRuleCode returns the old "rule_code" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldRuleCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRuleCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRuleCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRuleCode: %w", err)
+	}
+	return oldValue.RuleCode, nil
+}
+
+// ResetRuleCode resets all changes to the "rule_code" field.
+func (m *AlarmMutation) ResetRuleCode() {
+	m.rule_code = nil
+}
+
+// SetDevice sets the "device" field.
+func (m *AlarmMutation) SetDevice(s string) {
+	m.device = &s
+}
+
+// Device returns the value of the "device" field in the mutation.
+func (m *AlarmMutation) Device() (r string, exists bool) {
+	v := m.device
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDevice returns the old "device" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldDevice(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDevice is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDevice requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDevice: %w", err)
+	}
+	return oldValue.Device, nil
+}
+
+// ResetDevice resets all changes to the "device" field.
+func (m *AlarmMutation) ResetDevice() {
+	m.device = nil
+}
+
+// SetPoint sets the "point" field.
+func (m *AlarmMutation) SetPoint(s string) {
+	m.point = &s
+}
+
+// Point returns the value of the "point" field in the mutation.
+func (m *AlarmMutation) Point() (r string, exists bool) {
+	v := m.point
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPoint returns the old "point" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldPoint(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPoint is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPoint requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPoint: %w", err)
+	}
+	return oldValue.Point, nil
+}
+
+// ResetPoint resets all changes to the "point" field.
+func (m *AlarmMutation) ResetPoint() {
+	m.point = nil
+}
+
+// SetLevel sets the "level" field.
+func (m *AlarmMutation) SetLevel(a alarm.Level) {
+	m.level = &a
+}
+
+// Level returns the value of the "level" field in the mutation.
+func (m *AlarmMutation) Level() (r alarm.Level, exists bool) {
+	v := m.level
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLevel returns the old "level" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldLevel(ctx context.Context) (v alarm.Level, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLevel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLevel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLevel: %w", err)
+	}
+	return oldValue.Level, nil
+}
+
+// ResetLevel resets all changes to the "level" field.
+func (m *AlarmMutation) ResetLevel() {
+	m.level = nil
+}
+
+// SetMessage sets the "message" field.
+func (m *AlarmMutation) SetMessage(s string) {
+	m.message = &s
+}
+
+// Message returns the value of the "message" field in the mutation.
+func (m *AlarmMutation) Message() (r string, exists bool) {
+	v := m.message
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMessage returns the old "message" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldMessage(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMessage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMessage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMessage: %w", err)
+	}
+	return oldValue.Message, nil
+}
+
+// ClearMessage clears the value of the "message" field.
+func (m *AlarmMutation) ClearMessage() {
+	m.message = nil
+	m.clearedFields[alarm.FieldMessage] = struct{}{}
+}
+
+// MessageCleared returns if the "message" field was cleared in this mutation.
+func (m *AlarmMutation) MessageCleared() bool {
+	_, ok := m.clearedFields[alarm.FieldMessage]
+	return ok
+}
+
+// ResetMessage resets all changes to the "message" field.
+func (m *AlarmMutation) ResetMessage() {
+	m.message = nil
+	delete(m.clearedFields, alarm.FieldMessage)
+}
+
+// SetValue sets the "value" field.
+func (m *AlarmMutation) SetValue(s string) {
+	m.value = &s
+}
+
+// Value returns the value of the "value" field in the mutation.
+func (m *AlarmMutation) Value() (r string, exists bool) {
+	v := m.value
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldValue returns the old "value" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldValue(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldValue is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldValue requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldValue: %w", err)
+	}
+	return oldValue.Value, nil
+}
+
+// ClearValue clears the value of the "value" field.
+func (m *AlarmMutation) ClearValue() {
+	m.value = nil
+	m.clearedFields[alarm.FieldValue] = struct{}{}
+}
+
+// ValueCleared returns if the "value" field was cleared in this mutation.
+func (m *AlarmMutation) ValueCleared() bool {
+	_, ok := m.clearedFields[alarm.FieldValue]
+	return ok
+}
+
+// ResetValue resets all changes to the "value" field.
+func (m *AlarmMutation) ResetValue() {
+	m.value = nil
+	delete(m.clearedFields, alarm.FieldValue)
+}
+
+// SetStatus sets the "status" field.
+func (m *AlarmMutation) SetStatus(a alarm.Status) {
+	m.status = &a
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *AlarmMutation) Status() (r alarm.Status, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldStatus(ctx context.Context) (v alarm.Status, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *AlarmMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetFiredAt sets the "fired_at" field.
+func (m *AlarmMutation) SetFiredAt(t time.Time) {
+	m.fired_at = &t
+}
+
+// FiredAt returns the value of the "fired_at" field in the mutation.
+func (m *AlarmMutation) FiredAt() (r time.Time, exists bool) {
+	v := m.fired_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFiredAt returns the old "fired_at" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldFiredAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFiredAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFiredAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFiredAt: %w", err)
+	}
+	return oldValue.FiredAt, nil
+}
+
+// ResetFiredAt resets all changes to the "fired_at" field.
+func (m *AlarmMutation) ResetFiredAt() {
+	m.fired_at = nil
+}
+
+// SetResolvedAt sets the "resolved_at" field.
+func (m *AlarmMutation) SetResolvedAt(t time.Time) {
+	m.resolved_at = &t
+}
+
+// ResolvedAt returns the value of the "resolved_at" field in the mutation.
+func (m *AlarmMutation) ResolvedAt() (r time.Time, exists bool) {
+	v := m.resolved_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldResolvedAt returns the old "resolved_at" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldResolvedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldResolvedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldResolvedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldResolvedAt: %w", err)
+	}
+	return oldValue.ResolvedAt, nil
+}
+
+// ClearResolvedAt clears the value of the "resolved_at" field.
+func (m *AlarmMutation) ClearResolvedAt() {
+	m.resolved_at = nil
+	m.clearedFields[alarm.FieldResolvedAt] = struct{}{}
+}
+
+// ResolvedAtCleared returns if the "resolved_at" field was cleared in this mutation.
+func (m *AlarmMutation) ResolvedAtCleared() bool {
+	_, ok := m.clearedFields[alarm.FieldResolvedAt]
+	return ok
+}
+
+// ResetResolvedAt resets all changes to the "resolved_at" field.
+func (m *AlarmMutation) ResetResolvedAt() {
+	m.resolved_at = nil
+	delete(m.clearedFields, alarm.FieldResolvedAt)
+}
+
+// SetSyncStatus sets the "sync_status" field.
+func (m *AlarmMutation) SetSyncStatus(as alarm.SyncStatus) {
+	m.sync_status = &as
+}
+
+// SyncStatus returns the value of the "sync_status" field in the mutation.
+func (m *AlarmMutation) SyncStatus() (r alarm.SyncStatus, exists bool) {
+	v := m.sync_status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSyncStatus returns the old "sync_status" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldSyncStatus(ctx context.Context) (v alarm.SyncStatus, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSyncStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSyncStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSyncStatus: %w", err)
+	}
+	return oldValue.SyncStatus, nil
+}
+
+// ResetSyncStatus resets all changes to the "sync_status" field.
+func (m *AlarmMutation) ResetSyncStatus() {
+	m.sync_status = nil
+}
+
+// SetSyncedAt sets the "synced_at" field.
+func (m *AlarmMutation) SetSyncedAt(t time.Time) {
+	m.synced_at = &t
+}
+
+// SyncedAt returns the value of the "synced_at" field in the mutation.
+func (m *AlarmMutation) SyncedAt() (r time.Time, exists bool) {
+	v := m.synced_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSyncedAt returns the old "synced_at" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldSyncedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSyncedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSyncedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSyncedAt: %w", err)
+	}
+	return oldValue.SyncedAt, nil
+}
+
+// ClearSyncedAt clears the value of the "synced_at" field.
+func (m *AlarmMutation) ClearSyncedAt() {
+	m.synced_at = nil
+	m.clearedFields[alarm.FieldSyncedAt] = struct{}{}
+}
+
+// SyncedAtCleared returns if the "synced_at" field was cleared in this mutation.
+func (m *AlarmMutation) SyncedAtCleared() bool {
+	_, ok := m.clearedFields[alarm.FieldSyncedAt]
+	return ok
+}
+
+// ResetSyncedAt resets all changes to the "synced_at" field.
+func (m *AlarmMutation) ResetSyncedAt() {
+	m.synced_at = nil
+	delete(m.clearedFields, alarm.FieldSyncedAt)
+}
+
+// SetSyncRetryCount sets the "sync_retry_count" field.
+func (m *AlarmMutation) SetSyncRetryCount(i int) {
+	m.sync_retry_count = &i
+	m.addsync_retry_count = nil
+}
+
+// SyncRetryCount returns the value of the "sync_retry_count" field in the mutation.
+func (m *AlarmMutation) SyncRetryCount() (r int, exists bool) {
+	v := m.sync_retry_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSyncRetryCount returns the old "sync_retry_count" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldSyncRetryCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSyncRetryCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSyncRetryCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSyncRetryCount: %w", err)
+	}
+	return oldValue.SyncRetryCount, nil
+}
+
+// AddSyncRetryCount adds i to the "sync_retry_count" field.
+func (m *AlarmMutation) AddSyncRetryCount(i int) {
+	if m.addsync_retry_count != nil {
+		*m.addsync_retry_count += i
+	} else {
+		m.addsync_retry_count = &i
+	}
+}
+
+// AddedSyncRetryCount returns the value that was added to the "sync_retry_count" field in this mutation.
+func (m *AlarmMutation) AddedSyncRetryCount() (r int, exists bool) {
+	v := m.addsync_retry_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSyncRetryCount resets all changes to the "sync_retry_count" field.
+func (m *AlarmMutation) ResetSyncRetryCount() {
+	m.sync_retry_count = nil
+	m.addsync_retry_count = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *AlarmMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *AlarmMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *AlarmMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *AlarmMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *AlarmMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the Alarm entity.
+// If the Alarm object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AlarmMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *AlarmMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// Where appends a list predicates to the AlarmMutation builder.
+func (m *AlarmMutation) Where(ps ...predicate.Alarm) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the AlarmMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *AlarmMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.Alarm, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *AlarmMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *AlarmMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (Alarm).
+func (m *AlarmMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *AlarmMutation) Fields() []string {
+	fields := make([]string, 0, 15)
+	if m.edge_id != nil {
+		fields = append(fields, alarm.FieldEdgeID)
+	}
+	if m.rule_code != nil {
+		fields = append(fields, alarm.FieldRuleCode)
+	}
+	if m.device != nil {
+		fields = append(fields, alarm.FieldDevice)
+	}
+	if m.point != nil {
+		fields = append(fields, alarm.FieldPoint)
+	}
+	if m.level != nil {
+		fields = append(fields, alarm.FieldLevel)
+	}
+	if m.message != nil {
+		fields = append(fields, alarm.FieldMessage)
+	}
+	if m.value != nil {
+		fields = append(fields, alarm.FieldValue)
+	}
+	if m.status != nil {
+		fields = append(fields, alarm.FieldStatus)
+	}
+	if m.fired_at != nil {
+		fields = append(fields, alarm.FieldFiredAt)
+	}
+	if m.resolved_at != nil {
+		fields = append(fields, alarm.FieldResolvedAt)
+	}
+	if m.sync_status != nil {
+		fields = append(fields, alarm.FieldSyncStatus)
+	}
+	if m.synced_at != nil {
+		fields = append(fields, alarm.FieldSyncedAt)
+	}
+	if m.sync_retry_count != nil {
+		fields = append(fields, alarm.FieldSyncRetryCount)
+	}
+	if m.created_at != nil {
+		fields = append(fields, alarm.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, alarm.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *AlarmMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case alarm.FieldEdgeID:
+		return m.EdgeID()
+	case alarm.FieldRuleCode:
+		return m.RuleCode()
+	case alarm.FieldDevice:
+		return m.Device()
+	case alarm.FieldPoint:
+		return m.Point()
+	case alarm.FieldLevel:
+		return m.Level()
+	case alarm.FieldMessage:
+		return m.Message()
+	case alarm.FieldValue:
+		return m.Value()
+	case alarm.FieldStatus:
+		return m.Status()
+	case alarm.FieldFiredAt:
+		return m.FiredAt()
+	case alarm.FieldResolvedAt:
+		return m.ResolvedAt()
+	case alarm.FieldSyncStatus:
+		return m.SyncStatus()
+	case alarm.FieldSyncedAt:
+		return m.SyncedAt()
+	case alarm.FieldSyncRetryCount:
+		return m.SyncRetryCount()
+	case alarm.FieldCreatedAt:
+		return m.CreatedAt()
+	case alarm.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *AlarmMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case alarm.FieldEdgeID:
+		return m.OldEdgeID(ctx)
+	case alarm.FieldRuleCode:
+		return m.OldRuleCode(ctx)
+	case alarm.FieldDevice:
+		return m.OldDevice(ctx)
+	case alarm.FieldPoint:
+		return m.OldPoint(ctx)
+	case alarm.FieldLevel:
+		return m.OldLevel(ctx)
+	case alarm.FieldMessage:
+		return m.OldMessage(ctx)
+	case alarm.FieldValue:
+		return m.OldValue(ctx)
+	case alarm.FieldStatus:
+		return m.OldStatus(ctx)
+	case alarm.FieldFiredAt:
+		return m.OldFiredAt(ctx)
+	case alarm.FieldResolvedAt:
+		return m.OldResolvedAt(ctx)
+	case alarm.FieldSyncStatus:
+		return m.OldSyncStatus(ctx)
+	case alarm.FieldSyncedAt:
+		return m.OldSyncedAt(ctx)
+	case alarm.FieldSyncRetryCount:
+		return m.OldSyncRetryCount(ctx)
+	case alarm.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case alarm.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown Alarm field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AlarmMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case alarm.FieldEdgeID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgeID(v)
+		return nil
+	case alarm.FieldRuleCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRuleCode(v)
+		return nil
+	case alarm.FieldDevice:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDevice(v)
+		return nil
+	case alarm.FieldPoint:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPoint(v)
+		return nil
+	case alarm.FieldLevel:
+		v, ok := value.(alarm.Level)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLevel(v)
+		return nil
+	case alarm.FieldMessage:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMessage(v)
+		return nil
+	case alarm.FieldValue:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetValue(v)
+		return nil
+	case alarm.FieldStatus:
+		v, ok := value.(alarm.Status)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case alarm.FieldFiredAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFiredAt(v)
+		return nil
+	case alarm.FieldResolvedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetResolvedAt(v)
+		return nil
+	case alarm.FieldSyncStatus:
+		v, ok := value.(alarm.SyncStatus)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSyncStatus(v)
+		return nil
+	case alarm.FieldSyncedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSyncedAt(v)
+		return nil
+	case alarm.FieldSyncRetryCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSyncRetryCount(v)
+		return nil
+	case alarm.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case alarm.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Alarm field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *AlarmMutation) AddedFields() []string {
+	var fields []string
+	if m.addsync_retry_count != nil {
+		fields = append(fields, alarm.FieldSyncRetryCount)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *AlarmMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case alarm.FieldSyncRetryCount:
+		return m.AddedSyncRetryCount()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AlarmMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case alarm.FieldSyncRetryCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSyncRetryCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown Alarm numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *AlarmMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(alarm.FieldEdgeID) {
+		fields = append(fields, alarm.FieldEdgeID)
+	}
+	if m.FieldCleared(alarm.FieldMessage) {
+		fields = append(fields, alarm.FieldMessage)
+	}
+	if m.FieldCleared(alarm.FieldValue) {
+		fields = append(fields, alarm.FieldValue)
+	}
+	if m.FieldCleared(alarm.FieldResolvedAt) {
+		fields = append(fields, alarm.FieldResolvedAt)
+	}
+	if m.FieldCleared(alarm.FieldSyncedAt) {
+		fields = append(fields, alarm.FieldSyncedAt)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *AlarmMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *AlarmMutation) ClearField(name string) error {
+	switch name {
+	case alarm.FieldEdgeID:
+		m.ClearEdgeID()
+		return nil
+	case alarm.FieldMessage:
+		m.ClearMessage()
+		return nil
+	case alarm.FieldValue:
+		m.ClearValue()
+		return nil
+	case alarm.FieldResolvedAt:
+		m.ClearResolvedAt()
+		return nil
+	case alarm.FieldSyncedAt:
+		m.ClearSyncedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown Alarm nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *AlarmMutation) ResetField(name string) error {
+	switch name {
+	case alarm.FieldEdgeID:
+		m.ResetEdgeID()
+		return nil
+	case alarm.FieldRuleCode:
+		m.ResetRuleCode()
+		return nil
+	case alarm.FieldDevice:
+		m.ResetDevice()
+		return nil
+	case alarm.FieldPoint:
+		m.ResetPoint()
+		return nil
+	case alarm.FieldLevel:
+		m.ResetLevel()
+		return nil
+	case alarm.FieldMessage:
+		m.ResetMessage()
+		return nil
+	case alarm.FieldValue:
+		m.ResetValue()
+		return nil
+	case alarm.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case alarm.FieldFiredAt:
+		m.ResetFiredAt()
+		return nil
+	case alarm.FieldResolvedAt:
+		m.ResetResolvedAt()
+		return nil
+	case alarm.FieldSyncStatus:
+		m.ResetSyncStatus()
+		return nil
+	case alarm.FieldSyncedAt:
+		m.ResetSyncedAt()
+		return nil
+	case alarm.FieldSyncRetryCount:
+		m.ResetSyncRetryCount()
+		return nil
+	case alarm.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case alarm.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown Alarm field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *AlarmMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *AlarmMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *AlarmMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *AlarmMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *AlarmMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *AlarmMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *AlarmMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown Alarm unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *AlarmMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown Alarm edge %s", name)
+}
 
 // AuditLogMutation represents an operation that mutates the AuditLog nodes in the graph.
 type AuditLogMutation struct {

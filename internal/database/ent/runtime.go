@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/alarm"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/auditlog"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
@@ -28,6 +29,94 @@ import (
 // (default values, validators, hooks and policies) and stitches it
 // to their package variables.
 func init() {
+	alarmFields := schema.Alarm{}.Fields()
+	_ = alarmFields
+	// alarmDescRuleCode is the schema descriptor for rule_code field.
+	alarmDescRuleCode := alarmFields[2].Descriptor()
+	// alarm.RuleCodeValidator is a validator for the "rule_code" field. It is called by the builders before save.
+	alarm.RuleCodeValidator = func() func(string) error {
+		validators := alarmDescRuleCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(rule_code string) error {
+			for _, fn := range fns {
+				if err := fn(rule_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// alarmDescDevice is the schema descriptor for device field.
+	alarmDescDevice := alarmFields[3].Descriptor()
+	// alarm.DeviceValidator is a validator for the "device" field. It is called by the builders before save.
+	alarm.DeviceValidator = func() func(string) error {
+		validators := alarmDescDevice.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(device string) error {
+			for _, fn := range fns {
+				if err := fn(device); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// alarmDescPoint is the schema descriptor for point field.
+	alarmDescPoint := alarmFields[4].Descriptor()
+	// alarm.PointValidator is a validator for the "point" field. It is called by the builders before save.
+	alarm.PointValidator = func() func(string) error {
+		validators := alarmDescPoint.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(point string) error {
+			for _, fn := range fns {
+				if err := fn(point); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// alarmDescMessage is the schema descriptor for message field.
+	alarmDescMessage := alarmFields[6].Descriptor()
+	// alarm.MessageValidator is a validator for the "message" field. It is called by the builders before save.
+	alarm.MessageValidator = alarmDescMessage.Validators[0].(func(string) error)
+	// alarmDescValue is the schema descriptor for value field.
+	alarmDescValue := alarmFields[7].Descriptor()
+	// alarm.ValueValidator is a validator for the "value" field. It is called by the builders before save.
+	alarm.ValueValidator = alarmDescValue.Validators[0].(func(string) error)
+	// alarmDescFiredAt is the schema descriptor for fired_at field.
+	alarmDescFiredAt := alarmFields[9].Descriptor()
+	// alarm.DefaultFiredAt holds the default value on creation for the fired_at field.
+	alarm.DefaultFiredAt = alarmDescFiredAt.Default.(func() time.Time)
+	// alarmDescSyncRetryCount is the schema descriptor for sync_retry_count field.
+	alarmDescSyncRetryCount := alarmFields[13].Descriptor()
+	// alarm.DefaultSyncRetryCount holds the default value on creation for the sync_retry_count field.
+	alarm.DefaultSyncRetryCount = alarmDescSyncRetryCount.Default.(int)
+	// alarm.SyncRetryCountValidator is a validator for the "sync_retry_count" field. It is called by the builders before save.
+	alarm.SyncRetryCountValidator = alarmDescSyncRetryCount.Validators[0].(func(int) error)
+	// alarmDescCreatedAt is the schema descriptor for created_at field.
+	alarmDescCreatedAt := alarmFields[14].Descriptor()
+	// alarm.DefaultCreatedAt holds the default value on creation for the created_at field.
+	alarm.DefaultCreatedAt = alarmDescCreatedAt.Default.(func() time.Time)
+	// alarmDescUpdatedAt is the schema descriptor for updated_at field.
+	alarmDescUpdatedAt := alarmFields[15].Descriptor()
+	// alarm.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	alarm.DefaultUpdatedAt = alarmDescUpdatedAt.Default.(func() time.Time)
+	// alarm.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	alarm.UpdateDefaultUpdatedAt = alarmDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// alarmDescID is the schema descriptor for id field.
+	alarmDescID := alarmFields[0].Descriptor()
+	// alarm.DefaultID holds the default value on creation for the id field.
+	alarm.DefaultID = alarmDescID.Default.(func() uuid.UUID)
 	auditlogFields := schema.AuditLog{}.Fields()
 	_ = auditlogFields
 	// auditlogDescOccurredAt is the schema descriptor for occurred_at field.

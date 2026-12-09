@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/alarm"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
@@ -42,7 +43,7 @@ const (
 // 但历史上（或人工修补后）已存在的 pending 行仍需被正确标记 ——
 // 尤其是 markExhausted 要把重试超限的行翻成 failed，否则它们会
 // 永远停留在 pending 且不被采集，成为不可见的积压。
-var markableTables = []string{"lots", "doffings", "barrels", "pallets", "cartons", "modules", "bobbins", "bobbin_grades"}
+var markableTables = []string{"lots", "doffings", "barrels", "pallets", "cartons", "modules", "bobbins", "bobbin_grades", "alarms"}
 
 // uploadableEntity 一个可上传实体：表名与采集函数
 type uploadableEntity struct {
@@ -108,6 +109,8 @@ func (u *Uploader) collectors() []uploadableEntity {
 		{table: "bobbins", collect: u.BobbinQuery},
 		// 放在 bobbins 之后：bobbin_grades.bobbin_id 引用丝饼，父先子后。
 		{table: "bobbin_grades", collect: u.collectBobbinGrades},
+		// 告警不引用业务父行，排在最后即可（ADR-16 / CTR-062）。
+		{table: "alarms", collect: u.collectAlarms},
 	}
 }
 
@@ -359,6 +362,54 @@ func (u *Uploader) collectBobbinGrades(ctx context.Context, limit int) ([]models
 		}
 		out = append(out, models.UploadEntry{
 			Table:     "bobbin_grades",
+			Operation: "create",
+			ID:        r.ID,
+			Data:      data,
+			CreatedAt: r.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+// collectAlarms 收集待同步的告警记录（ADR-16 / CTR-062）。
+//
+// 告警没有跨端父引用，载荷直接带全部字段；解除（resolved）同样通过
+// upsert 推送，Center 按 id 更新既有行。
+func (u *Uploader) collectAlarms(ctx context.Context, limit int) ([]models.UploadEntry, error) {
+	rows, err := u.client.Alarm.Query().
+		Where(
+			alarm.SyncStatusEQ(alarm.SyncStatusPending),
+			alarm.SyncRetryCountLT(maxRetryCount),
+		).
+		Order(ent.Asc(alarm.FieldCreatedAt)).
+		Limit(limit).
+		All(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query alarms: %w", err)
+	}
+
+	out := make([]models.UploadEntry, 0, len(rows))
+	for _, r := range rows {
+		data := map[string]interface{}{
+			"id":        r.ID.String(),
+			"rule_code": r.RuleCode,
+			"device":    r.Device,
+			"point":     r.Point,
+			"level":     string(r.Level),
+			"status":    string(r.Status),
+			"fired_at":  r.FiredAt,
+		}
+		if r.Message != "" {
+			data["message"] = r.Message
+		}
+		if r.Value != "" {
+			data["value"] = r.Value
+		}
+		if !r.ResolvedAt.IsZero() {
+			data["resolved_at"] = r.ResolvedAt
+		}
+		out = append(out, models.UploadEntry{
+			Table:     "alarms",
 			Operation: "create",
 			ID:        r.ID,
 			Data:      data,
@@ -1298,6 +1349,12 @@ func (u *Uploader) markSynced(ctx context.Context, byTable map[string][]uuid.UUI
 				SetSyncStatus(bobbingrade.SyncStatusSynced).
 				SetSyncedAt(now).
 				Exec(ctx)
+		case "alarms":
+			return u.client.Alarm.Update().
+				Where(alarm.IDIn(ids...)).
+				SetSyncStatus(alarm.SyncStatusSynced).
+				SetSyncedAt(now).
+				Exec(ctx)
 		}
 		return nil
 	})
@@ -1326,6 +1383,8 @@ func (u *Uploader) markRetried(ctx context.Context, byTable map[string][]uuid.UU
 			return u.client.Bobbin.Update().Where(bobbin.IDIn(ids...)).AddSyncRetryCount(1).Exec(ctx)
 		case "bobbin_grades":
 			return u.client.BobbinGrade.Update().Where(bobbingrade.IDIn(ids...)).AddSyncRetryCount(1).Exec(ctx)
+		case "alarms":
+			return u.client.Alarm.Update().Where(alarm.IDIn(ids...)).AddSyncRetryCount(1).Exec(ctx)
 		}
 		return nil
 	})
@@ -1420,6 +1479,16 @@ func (u *Uploader) markExhausted(ctx context.Context) error {
 			bobbingrade.SyncStatusEQ(bobbingrade.SyncStatusPending),
 		).
 		SetSyncStatus(bobbingrade.SyncStatusFailed).
+		Save(ctx); err != nil {
+		return err
+	}
+
+	if _, err := u.client.Alarm.Update().
+		Where(
+			alarm.SyncRetryCountGTE(maxRetryCount),
+			alarm.SyncStatusEQ(alarm.SyncStatusPending),
+		).
+		SetSyncStatus(alarm.SyncStatusFailed).
 		Save(ctx); err != nil {
 		return err
 	}

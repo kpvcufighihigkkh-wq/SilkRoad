@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/alarm"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/barrel"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbin"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/bobbingrade"
@@ -232,6 +233,8 @@ func (h *UploadHandler) handleCreate(ctx context.Context, entry *models.UploadEn
 		return h.upsertDoffing(ctx, entry)
 	case "bobbin_grades":
 		return h.upsertBobbinGrade(ctx, entry)
+	case "alarms":
+		return h.upsertAlarm(ctx, entry, edgeID)
 	default:
 		return fmt.Errorf("unknown table: %s", entry.Table)
 	}
@@ -1253,6 +1256,85 @@ func (h *UploadHandler) upsertBobbinGrade(ctx context.Context, entry *models.Upl
 	_, err = builder.Save(ctx)
 	if err != nil {
 		return fmt.Errorf("create bobbin grade: %w", err)
+	}
+	return nil
+}
+
+// upsertAlarm 落地边端告警（ADR-16 / CTR-062）。
+//
+// 幂等 upsert：同 ID 重传只刷新状态、值与解除时间，不改首次触发时间。
+// edge_id 取鉴权推导的权威身份，载荷里的来源字段一律不采信。
+func (h *UploadHandler) upsertAlarm(ctx context.Context, entry *models.UploadEntry, edgeID uuid.UUID) error {
+	data := entry.Data
+
+	id, err := uuid.Parse(getString(data, "id"))
+	if err != nil {
+		return fmt.Errorf("invalid entry id %q: %w", getString(data, "id"), err)
+	}
+	ruleCode := getString(data, "rule_code")
+	device := getString(data, "device")
+	point := getString(data, "point")
+	if ruleCode == "" || device == "" || point == "" {
+		return fmt.Errorf("alarm %s missing rule_code/device/point", id)
+	}
+
+	level := alarm.Level(getString(data, "level"))
+	if level == "" {
+		level = alarm.LevelWarning
+	}
+	if err := alarm.LevelValidator(level); err != nil {
+		return fmt.Errorf("alarm %s has invalid level %q: %w", id, level, err)
+	}
+	status := alarm.Status(getString(data, "status"))
+	if status == "" {
+		status = alarm.StatusActive
+	}
+	if err := alarm.StatusValidator(status); err != nil {
+		return fmt.Errorf("alarm %s has invalid status %q: %w", id, status, err)
+	}
+
+	builder := h.client.Alarm.Create().
+		SetID(id).
+		SetRuleCode(ruleCode).
+		SetDevice(device).
+		SetPoint(point).
+		SetLevel(level).
+		SetStatus(status).
+		SetFiredAt(getTimeOrNow(data, "fired_at"))
+	if edgeID != uuid.Nil {
+		builder.SetEdgeID(edgeID)
+	}
+	if v := getString(data, "message"); v != "" {
+		builder.SetMessage(v)
+	}
+	if v := getString(data, "value"); v != "" {
+		builder.SetValue(v)
+	}
+	if t := getTimePtr(data, "resolved_at"); t != nil {
+		builder.SetResolvedAt(*t)
+	}
+
+	exists, err := h.client.Alarm.Query().Where(alarm.IDEQ(id)).Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if exists {
+		// 重传或解除更新：只刷新可变字段。fired_at 是首次触发事实，不改；
+		// 载荷里的 message/value 缺键时按空值覆盖，与其它表的整行覆盖口径一致。
+		if _, err := h.client.Alarm.UpdateOneID(id).
+			SetLevel(level).
+			SetStatus(status).
+			SetMessage(getString(data, "message")).
+			SetValue(getString(data, "value")).
+			SetNillableResolvedAt(getTimePtr(data, "resolved_at")).
+			Save(ctx); err != nil {
+			return fmt.Errorf("update alarm %s: %w", id, err)
+		}
+		return nil
+	}
+
+	if _, err := builder.Save(ctx); err != nil {
+		return fmt.Errorf("create alarm %s: %w", id, err)
 	}
 	return nil
 }

@@ -339,31 +339,60 @@ func run(ctx context.Context, cfg *config.Config) error {
 			return fmt.Errorf("PLC 规则加载失败: %w", err)
 		}
 
-		// 自动落纱动作队列（EDGE-014）。
+		// 规则动作队列（EDGE-014 / ADR-16）。
 		//
 		// 规则求值在采集 goroutine 里，不能在里面做数据库写入；
-		// 有界队列 + 非阻塞投递保证采集不被落纱写库拖住。队列满说明
-		// 落纱请求持续堆积（一般是数据库卡了），丢弃是显式的并被记录。
-		doffingActions := make(chan plc.Action, 64)
+		// 有界队列 + 非阻塞投递保证采集不被业务写库拖住。队列满说明
+		// 动作持续堆积（一般是数据库卡了），丢弃是显式的并被记录。
+		bizActions := make(chan plc.Action, 64)
 		go func() {
 			doffingSvc := service.NewDoffingService(client)
+			alarmSvc := service.NewAlarmServiceWithWebhook(client, cfg.AlarmWebhook)
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case act := <-doffingActions:
-					if act.Action == nil || act.Action.Type != plc.ActionDoffing {
+				case act := <-bizActions:
+					if act.Action == nil {
 						continue
 					}
-					d, err := doffingSvc.TriggerAutomaticDoffing(ctx,
-						act.Action.LineNumber, act.Action.LotNumber, act.Action.Position)
-					if err != nil {
-						log.Printf("⚠️  自动落纱失败 rule=%s line=%s pos=%d: %v",
-							act.Rule, act.Action.LineNumber, act.Action.Position, err)
-						continue
+					switch act.Action.Type {
+					case plc.ActionDoffing:
+						// 只有条件成立才建单；解除不撤销已创建的落纱。
+						if !act.Active {
+							continue
+						}
+						d, err := doffingSvc.TriggerAutomaticDoffing(ctx,
+							act.Action.LineNumber, act.Action.LotNumber, act.Action.Position)
+						if err != nil {
+							log.Printf("⚠️  自动落纱失败 rule=%s line=%s pos=%d: %v",
+								act.Rule, act.Action.LineNumber, act.Action.Position, err)
+							continue
+						}
+						log.Printf("⚙️  自动落纱已创建 rule=%s doffing=%s line=%s pos=%d",
+							act.Rule, d.ID, act.Action.LineNumber, act.Action.Position)
+					case plc.ActionAlarm:
+						// 成立即触发、解除即解决：同一规则的活跃告警只会有一条。
+						if act.Active {
+							a, err := alarmSvc.Fire(ctx, act.Rule, act.Device, act.Point,
+								act.Action.Level, act.Message, act.Observed)
+							if err != nil {
+								log.Printf("⚠️  告警生成失败 rule=%s: %v", act.Rule, err)
+								continue
+							}
+							log.Printf("🔔 告警触发 rule=%s level=%s alarm=%s value=%v",
+								act.Rule, a.Level, a.ID, act.Observed)
+							continue
+						}
+						resolved, err := alarmSvc.Resolve(ctx, act.Rule, act.Device, act.Point)
+						if err != nil {
+							log.Printf("⚠️  告警解除失败 rule=%s: %v", act.Rule, err)
+							continue
+						}
+						if resolved {
+							log.Printf("✅ 告警解除 rule=%s", act.Rule)
+						}
 					}
-					log.Printf("⚙️  自动落纱已创建 rule=%s doffing=%s line=%s pos=%d",
-						act.Rule, d.ID, act.Action.LineNumber, act.Action.Position)
 				}
 			}
 		}()
@@ -372,18 +401,21 @@ func run(ctx context.Context, cfg *config.Config) error {
 			OnEvent: func(ev plc.Event) {
 				queue.Push(ev)
 				// 规则只依赖本次快照；动作打到日志，带业务绑定的再投递到
-				// 自动落纱队列。条件解除（active=false）不触发动作。
+				// 动作队列。落纱只在成立时建单，告警的解除也需要投递。
 				for _, act := range engine.Evaluate(ev.Device, ev.Values) {
 					log.Printf("⚙️  PLC 规则触发 %s device=%s point=%s active=%v value=%v %s",
 						act.Rule, act.Device, act.Point, act.Active, act.Observed, act.Message)
-					if !act.Active || act.Action == nil {
+					if act.Action == nil {
+						continue
+					}
+					if act.Action.Type == plc.ActionDoffing && !act.Active {
 						continue
 					}
 					select {
-					case doffingActions <- act:
+					case bizActions <- act:
 					default:
-						log.Printf("⚠️  自动落纱队列已满，丢弃 rule=%s line=%s pos=%d",
-							act.Rule, act.Action.LineNumber, act.Action.Position)
+						log.Printf("⚠️  规则动作队列已满，丢弃 rule=%s type=%s active=%v",
+							act.Rule, act.Action.Type, act.Active)
 					}
 				}
 			},

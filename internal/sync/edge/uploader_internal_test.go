@@ -313,6 +313,30 @@ func TestUploader_MarksEveryMarkableTable(t *testing.T) {
 				return string(row.SyncStatus), row.SyncRetryCount
 			},
 		},
+		{
+			// 告警无外键：直接建一行，无需父记录。
+			table: "alarms",
+			seed: func(t *testing.T, client *ent.Client, ctx context.Context) uuid.UUID {
+				t.Helper()
+				row, err := client.Alarm.Create().
+					SetRuleCode("ALM-MARK").
+					SetDevice("plc-mark").
+					SetPoint("status/Alarm").
+					Save(ctx)
+				if err != nil {
+					t.Fatalf("seed alarm: %v", err)
+				}
+				return row.ID
+			},
+			check: func(t *testing.T, client *ent.Client, ctx context.Context, id uuid.UUID) (string, int) {
+				t.Helper()
+				row, err := client.Alarm.Get(ctx, id)
+				if err != nil {
+					t.Fatalf("reload alarm: %v", err)
+				}
+				return string(row.SyncStatus), row.SyncRetryCount
+			},
+		},
 	}
 
 	// cases 必须与 markableTables 同集：否则下一个新增表只改白名单、
