@@ -7,7 +7,9 @@ package ota
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,6 +35,9 @@ type Config struct {
 	Dir string
 	// Hook 是校验通过后执行的安装命令；空 = 只下载并校验，等待人工处理。
 	Hook string
+	// PublicKey 是 Ed25519 公钥（base64，CTR-089）。
+	// 空 = 只校验 SHA256；非空时签名缺失或不匹配一律拒绝安装。
+	PublicKey string
 	// CurrentVersion 是本机版本号（构建时注入）。
 	CurrentVersion string
 	// Interval 是检查间隔。
@@ -46,6 +51,7 @@ type UpdateInfo struct {
 	FileName     string `json:"file_name"`
 	Size         int64  `json:"size"`
 	SHA256       string `json:"sha256"`
+	Signature    string `json:"signature,omitempty"`
 	Notes        string `json:"notes"`
 	Forced       bool   `json:"forced"`
 	DownloadPath string `json:"download_path"`
@@ -64,7 +70,9 @@ type Checker struct {
 	cfg Config
 	// retryDelay 是下载失败后的退避基数；测试可注入更小的值。
 	retryDelay time.Duration
-	http       *http.Client
+	// pubKey 非空时强制校验版本包签名。
+	pubKey ed25519.PublicKey
+	http   *http.Client
 }
 
 // New 创建检查器。
@@ -83,9 +91,20 @@ func New(cfg Config) (*Checker, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 5 * time.Minute
 	}
+
+	var pubKey ed25519.PublicKey
+	if raw := strings.TrimSpace(cfg.PublicKey); raw != "" {
+		decoded, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(decoded) != ed25519.PublicKeySize {
+			return nil, errors.New("OTA_PUBLIC_KEY 必须是 base64 编码的 Ed25519 公钥（32 字节）")
+		}
+		pubKey = ed25519.PublicKey(decoded)
+	}
+
 	return &Checker{
 		cfg:        cfg,
 		retryDelay: 2 * time.Second,
+		pubKey:     pubKey,
 		http:       &http.Client{Timeout: 10 * time.Minute},
 	}, nil
 }
@@ -265,9 +284,21 @@ func (c *Checker) downloadOnce(ctx context.Context, info *UpdateInfo) (string, e
 	if info.Size > 0 && n != info.Size {
 		return "", fmt.Errorf("版本包大小不符：期望 %d，实际 %d", info.Size, n)
 	}
-	got := hex.EncodeToString(hasher.Sum(nil))
+	digest := hasher.Sum(nil)
+	got := hex.EncodeToString(digest)
 	if !strings.EqualFold(got, info.SHA256) {
 		return "", fmt.Errorf("版本包 SHA256 校验失败：期望 %s，实际 %s", info.SHA256, got)
+	}
+
+	// 签名可选，但配置了公钥就必须有且匹配：否则「已启用签名校验」只是摆设。
+	if c.pubKey != nil {
+		raw, decodeErr := base64.StdEncoding.DecodeString(strings.TrimSpace(info.Signature))
+		if decodeErr != nil || len(raw) != ed25519.SignatureSize {
+			return "", fmt.Errorf("版本包签名缺失或格式非法（已配置 OTA_PUBLIC_KEY）")
+		}
+		if !ed25519.Verify(c.pubKey, digest, raw) {
+			return "", fmt.Errorf("版本包签名校验失败")
+		}
 	}
 
 	if err := os.Rename(tmp, dest); err != nil {

@@ -1,8 +1,12 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -301,5 +305,60 @@ func TestReportTaskStatusTransitions(t *testing.T) {
 	// 其他设备不能上报本任务。
 	if _, err := svc.ReportTaskStatus(ctx, id, "edge-002", "downloaded", ""); !errors.Is(err, service.ErrOTATaskForbidden) {
 		t.Fatalf("跨设备上报错误 = %v, want ErrOTATaskForbidden", err)
+	}
+}
+
+// 发布方对包 SHA256 的 Ed25519 签名必须原样保存，供边端验证。
+func TestUploadReleaseStoresSignature(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewOTAService(client, t.TempDir())
+
+	content := []byte("signed release")
+	digest := sha256.Sum256(content)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, digest[:]))
+
+	resp, err := svc.UploadRelease(context.Background(), service.OTAUploadInput{
+		Version:   "1.3.0",
+		FileName:  "igh-edge-1.3.0.zip",
+		Signature: signature,
+		Reader:    bytes.NewReader(content),
+	})
+	if err != nil {
+		t.Fatalf("UploadRelease: %v", err)
+	}
+	if resp.Signature != signature {
+		t.Fatalf("Signature = %q, want %q", resp.Signature, signature)
+	}
+	if resp.SHA256 != hex.EncodeToString(digest[:]) {
+		t.Fatalf("SHA256 = %q, want 服务端计算值", resp.SHA256)
+	}
+
+	raw, err := base64.StdEncoding.DecodeString(resp.Signature)
+	if err != nil {
+		t.Fatalf("签名不是合法 base64: %v", err)
+	}
+	if !ed25519.Verify(pub, digest[:], raw) {
+		t.Fatal("保存的签名无法用发布公钥验证")
+	}
+}
+
+// 签名格式非法必须在写盘前拒绝（避免存下一个永远验不过的包）。
+func TestUploadReleaseRejectsMalformedSignature(t *testing.T) {
+	client := newTestClient(t)
+	svc := service.NewOTAService(client, t.TempDir())
+
+	_, err := svc.UploadRelease(context.Background(), service.OTAUploadInput{
+		Version:   "1.3.1",
+		FileName:  "a.zip",
+		Signature: "not-base64",
+		Reader:    strings.NewReader("x"),
+	})
+	var svcErr *service.ServiceError
+	if !errors.As(err, &svcErr) || svcErr.Code != 10001 {
+		t.Fatalf("非法签名错误 = %v, want 10001", err)
 	}
 }

@@ -26,6 +26,8 @@ type EdgeRelease struct {
 	Size int64 `json:"size,omitempty"`
 	// SHA256 校验和
 	Sha256 string `json:"sha256,omitempty"`
+	// Ed25519 签名（base64）
+	Signature string `json:"signature,omitempty"`
 	// 发布说明
 	Notes string `json:"notes,omitempty"`
 	// 上传人
@@ -63,7 +65,7 @@ func (*EdgeRelease) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case edgerelease.FieldSize:
 			values[i] = new(sql.NullInt64)
-		case edgerelease.FieldVersion, edgerelease.FieldFileName, edgerelease.FieldSha256, edgerelease.FieldNotes, edgerelease.FieldCreatedBy:
+		case edgerelease.FieldVersion, edgerelease.FieldFileName, edgerelease.FieldSha256, edgerelease.FieldSignature, edgerelease.FieldNotes, edgerelease.FieldCreatedBy:
 			values[i] = new(sql.NullString)
 		case edgerelease.FieldCreatedAt:
 			values[i] = new(sql.NullTime)
@@ -113,6 +115,12 @@ func (_m *EdgeRelease) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field sha256", values[i])
 			} else if value.Valid {
 				_m.Sha256 = value.String
+			}
+		case edgerelease.FieldSignature:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field signature", values[i])
+			} else if value.Valid {
+				_m.Signature = value.String
 			}
 		case edgerelease.FieldNotes:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -184,6 +192,9 @@ func (_m *EdgeRelease) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("sha256=")
 	builder.WriteString(_m.Sha256)
+	builder.WriteString(", ")
+	builder.WriteString("signature=")
+	builder.WriteString(_m.Signature)
 	builder.WriteString(", ")
 	builder.WriteString("notes=")
 	builder.WriteString(_m.Notes)

@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -92,6 +94,7 @@ type OTAReleaseResponse struct {
 	FileName  string    `json:"file_name"`
 	Size      int64     `json:"size"`
 	SHA256    string    `json:"sha256"`
+	Signature string    `json:"signature,omitempty"`
 	Notes     string    `json:"notes,omitempty"`
 	CreatedBy string    `json:"created_by,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
@@ -100,8 +103,10 @@ type OTAReleaseResponse struct {
 
 // OTAUploadInput 是上传版本包的输入。
 type OTAUploadInput struct {
-	Version   string
-	FileName  string
+	Version  string
+	FileName string
+	// Signature 是发布方对包 SHA256 的 Ed25519 签名（base64，可选）。
+	Signature string
 	Notes     string
 	CreatedBy string
 	Reader    io.Reader
@@ -120,6 +125,18 @@ func (s *OTAService) UploadRelease(ctx context.Context, in OTAUploadInput) (*OTA
 	fileName := strings.TrimSpace(in.FileName)
 	if fileName == "" || fileName != filepath.Base(fileName) || fileName == "." || fileName == ".." {
 		return nil, &ServiceError{Code: 10001, Message: "文件名非法"}
+	}
+
+	// 签名可选：发布方对包 SHA256（原始 32 字节摘要）做 Ed25519 签名。
+	// 中心只校验格式并存下发，私钥不进入本服务。
+	signature := strings.TrimSpace(in.Signature)
+	if signature != "" {
+		raw, err := base64.StdEncoding.DecodeString(signature)
+		if err != nil || len(raw) != ed25519.SignatureSize {
+			return nil, &ServiceError{Code: 10001,
+				Message: "签名必须是 base64 编码的 Ed25519 签名（64 字节）"}
+		}
+		signature = base64.StdEncoding.EncodeToString(raw)
 	}
 
 	// 版本号全局唯一且单调递增（CTR-088）：允许回退会让现场无法判断
@@ -191,6 +208,7 @@ func (s *OTAService) UploadRelease(ctx context.Context, in OTAUploadInput) (*OTA
 		SetFileName(fileName).
 		SetSize(n).
 		SetSha256(hex.EncodeToString(hasher.Sum(nil))).
+		SetNillableSignature(nilIfEmpty(signature)).
 		SetNotes(strings.TrimSpace(in.Notes)).
 		SetCreatedBy(strings.TrimSpace(in.CreatedBy)).
 		Save(ctx)
@@ -371,6 +389,7 @@ type OTAUpdateInfo struct {
 	FileName     string `json:"file_name"`
 	Size         int64  `json:"size"`
 	SHA256       string `json:"sha256"`
+	Signature    string `json:"signature,omitempty"`
 	Notes        string `json:"notes,omitempty"`
 	Forced       bool   `json:"forced"`
 	DownloadPath string `json:"download_path"`
@@ -415,6 +434,7 @@ func (s *OTAService) CheckUpdate(ctx context.Context, edgeCode, currentVersion s
 		FileName:     release.FileName,
 		Size:         release.Size,
 		SHA256:       release.Sha256,
+		Signature:    release.Signature,
 		Notes:        release.Notes,
 		Forced:       task.Forced,
 		DownloadPath: fmt.Sprintf("/v1/edges/%s/ota/download/%s", url.PathEscape(edgeCode), url.PathEscape(release.Version)),
@@ -680,6 +700,7 @@ func toOTAReleaseResponse(r *ent.EdgeRelease, taskCount int) *OTAReleaseResponse
 		FileName:  r.FileName,
 		Size:      r.Size,
 		SHA256:    r.Sha256,
+		Signature: r.Signature,
 		Notes:     r.Notes,
 		CreatedBy: r.CreatedBy,
 		CreatedAt: r.CreatedAt,

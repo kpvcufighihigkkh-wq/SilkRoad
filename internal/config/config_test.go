@@ -339,7 +339,7 @@ func TestLoadEveryEnvKey(t *testing.T) {
 	}
 }
 
-// knownEnvKeys 必须恰好是现有的 26 个键，多一个少一个都说明覆盖清单漂移。
+// knownEnvKeys 必须恰好是现有的 27 个键，多一个少一个都说明覆盖清单漂移。
 func TestKnownEnvKeysCoverage(t *testing.T) {
 	want := []string{
 		"ENV", "PORT", "JWT_SECRET", "DATABASE_URL", "DATABASE_PATH",
@@ -349,6 +349,7 @@ func TestKnownEnvKeysCoverage(t *testing.T) {
 		"EDGE_LOGIN_ALLOWED_CIDRS", "EDGE_LOG_FILE", "CENTER_LOG_FILE",
 		"EDGE_PLC_FILE", "EDGE_PRINTER_FILE", "EDGE_RETENTION_FILE",
 		"ALARM_WEBHOOK", "EDGE_SORTING_FILE", "OTA_DIR", "OTA_HOOK",
+		"OTA_PUBLIC_KEY",
 	}
 	if len(knownEnvKeys) != len(want) {
 		t.Fatalf("knownEnvKeys 有 %d 个，want %d", len(knownEnvKeys), len(want))

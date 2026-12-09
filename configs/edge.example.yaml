@@ -64,3 +64,8 @@ OTA_DIR: ""
 # IGH_OTA_VERSION / IGH_OTA_FILE 传入，安装脚本无需解析参数。
 # 例：OTA_HOOK: "C:\igh\install-edge.ps1"
 OTA_HOOK: ""
+
+# 版本包签名公钥（base64 的 Ed25519 公钥，CTR-089）。
+# 留空 = 只校验 SHA256；配置后，包没有签名或签名不符一律拒绝安装。
+# 签名对象是包 SHA256 的原始 32 字节摘要，不是文件本体。
+OTA_PUBLIC_KEY: ""

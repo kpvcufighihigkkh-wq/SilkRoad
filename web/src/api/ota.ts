@@ -38,6 +38,7 @@ export interface OTARelease {
   file_name: string
   size: number
   sha256: string
+  signature?: string
   notes?: string
   created_by?: string
   created_at: string
@@ -62,6 +63,8 @@ export interface OTATask {
 export interface UploadReleaseInput {
   version: string
   notes?: string
+  /** 发布方对包 SHA256 的 Ed25519 签名（base64，可选）。 */
+  signature?: string
   file: File
 }
 
@@ -85,6 +88,7 @@ export async function uploadRelease(input: UploadReleaseInput): Promise<OTARelea
   const form = new FormData()
   form.append('version', input.version)
   if (input.notes) form.append('notes', input.notes)
+  if (input.signature) form.append('signature', input.signature)
   form.append('file', input.file)
 
   const { data } = await http.post<ApiResponse<OTARelease>>('/v1/ota/releases', form, {

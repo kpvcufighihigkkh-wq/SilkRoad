@@ -642,16 +642,20 @@ func init() {
 			return nil
 		}
 	}()
+	// edgereleaseDescSignature is the schema descriptor for signature field.
+	edgereleaseDescSignature := edgereleaseFields[5].Descriptor()
+	// edgerelease.SignatureValidator is a validator for the "signature" field. It is called by the builders before save.
+	edgerelease.SignatureValidator = edgereleaseDescSignature.Validators[0].(func(string) error)
 	// edgereleaseDescNotes is the schema descriptor for notes field.
-	edgereleaseDescNotes := edgereleaseFields[5].Descriptor()
+	edgereleaseDescNotes := edgereleaseFields[6].Descriptor()
 	// edgerelease.NotesValidator is a validator for the "notes" field. It is called by the builders before save.
 	edgerelease.NotesValidator = edgereleaseDescNotes.Validators[0].(func(string) error)
 	// edgereleaseDescCreatedBy is the schema descriptor for created_by field.
-	edgereleaseDescCreatedBy := edgereleaseFields[6].Descriptor()
+	edgereleaseDescCreatedBy := edgereleaseFields[7].Descriptor()
 	// edgerelease.CreatedByValidator is a validator for the "created_by" field. It is called by the builders before save.
 	edgerelease.CreatedByValidator = edgereleaseDescCreatedBy.Validators[0].(func(string) error)
 	// edgereleaseDescCreatedAt is the schema descriptor for created_at field.
-	edgereleaseDescCreatedAt := edgereleaseFields[7].Descriptor()
+	edgereleaseDescCreatedAt := edgereleaseFields[8].Descriptor()
 	// edgerelease.DefaultCreatedAt holds the default value on creation for the created_at field.
 	edgerelease.DefaultCreatedAt = edgereleaseDescCreatedAt.Default.(func() time.Time)
 	// edgereleaseDescID is the schema descriptor for id field.

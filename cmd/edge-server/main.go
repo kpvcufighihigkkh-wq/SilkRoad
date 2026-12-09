@@ -526,6 +526,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 		Token:          centerToken,
 		Dir:            otaDir,
 		Hook:           cfg.OTAHook,
+		PublicKey:      cfg.OTAPublicKey,
 		CurrentVersion: version.Version,
 		Interval:       syncInterval,
 	})
@@ -533,13 +534,17 @@ func run(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("OTA 检查初始化失败: %w", err)
 	}
 	otaChecker.Start(ctx)
+	signNote := "仅 SHA256"
+	if cfg.OTAPublicKey != "" {
+		signNote = "SHA256 + Ed25519 签名"
+	}
 	switch {
 	case cfg.OTAHook == "":
-		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（未配置 OTA_HOOK，只下载校验）",
-			otaDir, version.Version)
+		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；未配置 OTA_HOOK，只下载校验）",
+			otaDir, version.Version, signNote)
 	default:
-		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（校验通过后执行 OTA_HOOK）",
-			otaDir, version.Version)
+		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（%s；校验通过后执行 OTA_HOOK）",
+			otaDir, version.Version, signNote)
 	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)

@@ -47,6 +47,13 @@ func (EdgeRelease) Fields() []ent.Field {
 			MaxLen(64).
 			Comment("SHA256 校验和"),
 
+		// signature 是发布方用 Ed25519 私钥对包体签名后的 base64 值（CTR-089）。
+		// 中心只存储与下发，不持有私钥；边端配置公钥后才强制校验。
+		field.String("signature").
+			Optional().
+			MaxLen(128).
+			Comment("Ed25519 签名（base64）"),
+
 		field.String("notes").
 			Optional().
 			MaxLen(500).

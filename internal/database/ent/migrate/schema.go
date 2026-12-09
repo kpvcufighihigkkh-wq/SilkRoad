@@ -535,6 +535,7 @@ var (
 		{Name: "file_name", Type: field.TypeString, Size: 255},
 		{Name: "size", Type: field.TypeInt64},
 		{Name: "sha256", Type: field.TypeString, Size: 64},
+		{Name: "signature", Type: field.TypeString, Nullable: true, Size: 128},
 		{Name: "notes", Type: field.TypeString, Nullable: true, Size: 500},
 		{Name: "created_by", Type: field.TypeString, Nullable: true, Size: 50},
 		{Name: "created_at", Type: field.TypeTime},
@@ -548,7 +549,7 @@ var (
 			{
 				Name:    "edgerelease_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{EdgeReleasesColumns[7]},
+				Columns: []*schema.Column{EdgeReleasesColumns[8]},
 			},
 		},
 	}

@@ -92,6 +92,26 @@ func (_u *EdgeReleaseUpdate) SetNillableSha256(v *string) *EdgeReleaseUpdate {
 	return _u
 }
 
+// SetSignature sets the "signature" field.
+func (_u *EdgeReleaseUpdate) SetSignature(v string) *EdgeReleaseUpdate {
+	_u.mutation.SetSignature(v)
+	return _u
+}
+
+// SetNillableSignature sets the "signature" field if the given value is not nil.
+func (_u *EdgeReleaseUpdate) SetNillableSignature(v *string) *EdgeReleaseUpdate {
+	if v != nil {
+		_u.SetSignature(*v)
+	}
+	return _u
+}
+
+// ClearSignature clears the value of the "signature" field.
+func (_u *EdgeReleaseUpdate) ClearSignature() *EdgeReleaseUpdate {
+	_u.mutation.ClearSignature()
+	return _u
+}
+
 // SetNotes sets the "notes" field.
 func (_u *EdgeReleaseUpdate) SetNotes(v string) *EdgeReleaseUpdate {
 	_u.mutation.SetNotes(v)
@@ -222,6 +242,11 @@ func (_u *EdgeReleaseUpdate) check() error {
 			return &ValidationError{Name: "sha256", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.sha256": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Signature(); ok {
+		if err := edgerelease.SignatureValidator(v); err != nil {
+			return &ValidationError{Name: "signature", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.signature": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Notes(); ok {
 		if err := edgerelease.NotesValidator(v); err != nil {
 			return &ValidationError{Name: "notes", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.notes": %w`, err)}
@@ -261,6 +286,12 @@ func (_u *EdgeReleaseUpdate) sqlSave(ctx context.Context) (_node int, err error)
 	}
 	if value, ok := _u.mutation.Sha256(); ok {
 		_spec.SetField(edgerelease.FieldSha256, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.Signature(); ok {
+		_spec.SetField(edgerelease.FieldSignature, field.TypeString, value)
+	}
+	if _u.mutation.SignatureCleared() {
+		_spec.ClearField(edgerelease.FieldSignature, field.TypeString)
 	}
 	if value, ok := _u.mutation.Notes(); ok {
 		_spec.SetField(edgerelease.FieldNotes, field.TypeString, value)
@@ -399,6 +430,26 @@ func (_u *EdgeReleaseUpdateOne) SetNillableSha256(v *string) *EdgeReleaseUpdateO
 	if v != nil {
 		_u.SetSha256(*v)
 	}
+	return _u
+}
+
+// SetSignature sets the "signature" field.
+func (_u *EdgeReleaseUpdateOne) SetSignature(v string) *EdgeReleaseUpdateOne {
+	_u.mutation.SetSignature(v)
+	return _u
+}
+
+// SetNillableSignature sets the "signature" field if the given value is not nil.
+func (_u *EdgeReleaseUpdateOne) SetNillableSignature(v *string) *EdgeReleaseUpdateOne {
+	if v != nil {
+		_u.SetSignature(*v)
+	}
+	return _u
+}
+
+// ClearSignature clears the value of the "signature" field.
+func (_u *EdgeReleaseUpdateOne) ClearSignature() *EdgeReleaseUpdateOne {
+	_u.mutation.ClearSignature()
 	return _u
 }
 
@@ -545,6 +596,11 @@ func (_u *EdgeReleaseUpdateOne) check() error {
 			return &ValidationError{Name: "sha256", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.sha256": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.Signature(); ok {
+		if err := edgerelease.SignatureValidator(v); err != nil {
+			return &ValidationError{Name: "signature", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.signature": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.Notes(); ok {
 		if err := edgerelease.NotesValidator(v); err != nil {
 			return &ValidationError{Name: "notes", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.notes": %w`, err)}
@@ -601,6 +657,12 @@ func (_u *EdgeReleaseUpdateOne) sqlSave(ctx context.Context) (_node *EdgeRelease
 	}
 	if value, ok := _u.mutation.Sha256(); ok {
 		_spec.SetField(edgerelease.FieldSha256, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.Signature(); ok {
+		_spec.SetField(edgerelease.FieldSignature, field.TypeString, value)
+	}
+	if _u.mutation.SignatureCleared() {
+		_spec.ClearField(edgerelease.FieldSignature, field.TypeString)
 	}
 	if value, ok := _u.mutation.Notes(); ok {
 		_spec.SetField(edgerelease.FieldNotes, field.TypeString, value)

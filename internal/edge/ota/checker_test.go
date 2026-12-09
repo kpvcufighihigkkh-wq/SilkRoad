@@ -2,7 +2,10 @@ package ota
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"net/http"
@@ -105,6 +108,24 @@ func newTestChecker(t *testing.T, url, hook string) *Checker {
 		t.Fatalf("New: %v", err)
 	}
 	// 测试里不等待真实退避。
+	c.retryDelay = time.Millisecond
+	return c
+}
+
+// newSignedChecker 创建启用了签名校验的检查器。
+func newSignedChecker(t *testing.T, url, publicKey string) *Checker {
+	t.Helper()
+	c, err := New(Config{
+		CenterURL:      url,
+		EdgeCode:       "edge-001",
+		Token:          "tok",
+		Dir:            t.TempDir(),
+		PublicKey:      publicKey,
+		CurrentVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
 	c.retryDelay = time.Millisecond
 	return c
 }
@@ -276,5 +297,87 @@ func TestCheckDoesNotRetryForbidden(t *testing.T) {
 	}
 	if fc.downloadCalls != 1 {
 		t.Errorf("403 不应重试，downloadCalls = %d", fc.downloadCalls)
+	}
+}
+
+// 配置公钥后，签名正确的包可以通过。
+func TestCheckVerifiesSignature(t *testing.T) {
+	content := []byte("signed package")
+	digest := sha256.Sum256(content)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fc := newFakeCenter(t, nil, content)
+	fc.info = updateInfo(fc.sha, int64(len(content)))
+	fc.info.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(priv, digest[:]))
+	srv := httptest.NewServer(fc.handler())
+	defer srv.Close()
+
+	c := newSignedChecker(t, srv.URL, base64.StdEncoding.EncodeToString(pub))
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatalf("签名正确却失败: %v", err)
+	}
+}
+
+// 签名与包不匹配必须拒绝落盘并上报 failed。
+func TestCheckRejectsBadSignature(t *testing.T) {
+	content := []byte("signed package")
+	digest := sha256.Sum256(content)
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fc := newFakeCenter(t, nil, content)
+	fc.info = updateInfo(fc.sha, int64(len(content)))
+	fc.info.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(otherPriv, digest[:]))
+	srv := httptest.NewServer(fc.handler())
+	defer srv.Close()
+
+	c := newSignedChecker(t, srv.URL, base64.StdEncoding.EncodeToString(pub))
+	if _, err := c.Check(context.Background()); err == nil {
+		t.Fatal("签名不符必须拒绝")
+	}
+	statuses := fc.statusList()
+	if len(statuses) == 0 || statuses[len(statuses)-1] != "failed" {
+		t.Fatalf("最后一次状态必须是 failed，得到 %v", statuses)
+	}
+}
+
+// 配置了公钥但包没有签名，同样拒绝。
+func TestCheckRejectsMissingSignature(t *testing.T) {
+	content := []byte("unsigned package")
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fc := newFakeCenter(t, nil, content)
+	fc.info = updateInfo(fc.sha, int64(len(content)))
+	srv := httptest.NewServer(fc.handler())
+	defer srv.Close()
+
+	c := newSignedChecker(t, srv.URL, base64.StdEncoding.EncodeToString(pub))
+	if _, err := c.Check(context.Background()); err == nil {
+		t.Fatal("缺少签名必须拒绝")
+	}
+}
+
+// 公钥格式写错应启动即失败。
+func TestNewRejectsInvalidPublicKey(t *testing.T) {
+	_, err := New(Config{
+		CenterURL: "http://127.0.0.1:1",
+		EdgeCode:  "edge-001",
+		Token:     "tok",
+		PublicKey: "not-base64",
+	})
+	if err == nil {
+		t.Fatal("非法公钥必须被拒绝")
 	}
 }

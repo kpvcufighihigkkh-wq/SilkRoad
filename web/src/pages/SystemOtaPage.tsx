@@ -46,6 +46,7 @@ const MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 interface UploadFormValues {
   version: string
   notes?: string
+  signature?: string
 }
 
 interface DispatchFormValues {
@@ -149,7 +150,12 @@ export default function SystemOtaPage() {
 
     setUploading(true)
     try {
-      await uploadRelease({ version: values.version.trim(), notes: values.notes, file: uploadFile })
+      await uploadRelease({
+        version: values.version.trim(),
+        notes: values.notes,
+        signature: values.signature?.trim() || undefined,
+        file: uploadFile,
+      })
       message.success('版本包已上传')
       setUploadOpen(false)
       void loadReleases()
@@ -243,6 +249,13 @@ export default function SystemOtaPage() {
       ),
     },
     { title: '说明', dataIndex: 'notes', ellipsis: true, render: (v?: string) => v || '—' },
+    {
+      title: '签名',
+      dataIndex: 'signature',
+      width: 80,
+      render: (v?: string) =>
+        v ? <Tag color="green">已签名</Tag> : <Tag>未签名</Tag>,
+    },
     {
       title: '任务数',
       dataIndex: 'task_count',
@@ -431,6 +444,13 @@ export default function SystemOtaPage() {
             >
               <Button icon={<CloudUploadOutlined />}>选择文件</Button>
             </Upload>
+          </Form.Item>
+          <Form.Item
+            name="signature"
+            label="Ed25519 签名"
+            extra="可选。发布方对包 SHA256 的 64 字节摘要签名后以 base64 填写；边端配置 OTA_PUBLIC_KEY 后强制校验。"
+          >
+            <Input.TextArea rows={2} className="mono" placeholder="base64 签名，可留空" />
           </Form.Item>
           <Form.Item name="notes" label="发布说明">
             <Input.TextArea rows={2} placeholder="可选，例如变更点与回滚方式" />

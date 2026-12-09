@@ -11642,6 +11642,7 @@ type EdgeReleaseMutation struct {
 	size          *int64
 	addsize       *int64
 	sha256        *string
+	signature     *string
 	notes         *string
 	created_by    *string
 	created_at    *time.Time
@@ -11922,6 +11923,55 @@ func (m *EdgeReleaseMutation) ResetSha256() {
 	m.sha256 = nil
 }
 
+// SetSignature sets the "signature" field.
+func (m *EdgeReleaseMutation) SetSignature(s string) {
+	m.signature = &s
+}
+
+// Signature returns the value of the "signature" field in the mutation.
+func (m *EdgeReleaseMutation) Signature() (r string, exists bool) {
+	v := m.signature
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSignature returns the old "signature" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldSignature(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSignature is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSignature requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSignature: %w", err)
+	}
+	return oldValue.Signature, nil
+}
+
+// ClearSignature clears the value of the "signature" field.
+func (m *EdgeReleaseMutation) ClearSignature() {
+	m.signature = nil
+	m.clearedFields[edgerelease.FieldSignature] = struct{}{}
+}
+
+// SignatureCleared returns if the "signature" field was cleared in this mutation.
+func (m *EdgeReleaseMutation) SignatureCleared() bool {
+	_, ok := m.clearedFields[edgerelease.FieldSignature]
+	return ok
+}
+
+// ResetSignature resets all changes to the "signature" field.
+func (m *EdgeReleaseMutation) ResetSignature() {
+	m.signature = nil
+	delete(m.clearedFields, edgerelease.FieldSignature)
+}
+
 // SetNotes sets the "notes" field.
 func (m *EdgeReleaseMutation) SetNotes(s string) {
 	m.notes = &s
@@ -12144,7 +12194,7 @@ func (m *EdgeReleaseMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *EdgeReleaseMutation) Fields() []string {
-	fields := make([]string, 0, 7)
+	fields := make([]string, 0, 8)
 	if m.version != nil {
 		fields = append(fields, edgerelease.FieldVersion)
 	}
@@ -12156,6 +12206,9 @@ func (m *EdgeReleaseMutation) Fields() []string {
 	}
 	if m.sha256 != nil {
 		fields = append(fields, edgerelease.FieldSha256)
+	}
+	if m.signature != nil {
+		fields = append(fields, edgerelease.FieldSignature)
 	}
 	if m.notes != nil {
 		fields = append(fields, edgerelease.FieldNotes)
@@ -12182,6 +12235,8 @@ func (m *EdgeReleaseMutation) Field(name string) (ent.Value, bool) {
 		return m.Size()
 	case edgerelease.FieldSha256:
 		return m.Sha256()
+	case edgerelease.FieldSignature:
+		return m.Signature()
 	case edgerelease.FieldNotes:
 		return m.Notes()
 	case edgerelease.FieldCreatedBy:
@@ -12205,6 +12260,8 @@ func (m *EdgeReleaseMutation) OldField(ctx context.Context, name string) (ent.Va
 		return m.OldSize(ctx)
 	case edgerelease.FieldSha256:
 		return m.OldSha256(ctx)
+	case edgerelease.FieldSignature:
+		return m.OldSignature(ctx)
 	case edgerelease.FieldNotes:
 		return m.OldNotes(ctx)
 	case edgerelease.FieldCreatedBy:
@@ -12247,6 +12304,13 @@ func (m *EdgeReleaseMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetSha256(v)
+		return nil
+	case edgerelease.FieldSignature:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSignature(v)
 		return nil
 	case edgerelease.FieldNotes:
 		v, ok := value.(string)
@@ -12314,6 +12378,9 @@ func (m *EdgeReleaseMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *EdgeReleaseMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(edgerelease.FieldSignature) {
+		fields = append(fields, edgerelease.FieldSignature)
+	}
 	if m.FieldCleared(edgerelease.FieldNotes) {
 		fields = append(fields, edgerelease.FieldNotes)
 	}
@@ -12334,6 +12401,9 @@ func (m *EdgeReleaseMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *EdgeReleaseMutation) ClearField(name string) error {
 	switch name {
+	case edgerelease.FieldSignature:
+		m.ClearSignature()
+		return nil
 	case edgerelease.FieldNotes:
 		m.ClearNotes()
 		return nil
@@ -12359,6 +12429,9 @@ func (m *EdgeReleaseMutation) ResetField(name string) error {
 		return nil
 	case edgerelease.FieldSha256:
 		m.ResetSha256()
+		return nil
+	case edgerelease.FieldSignature:
+		m.ResetSignature()
 		return nil
 	case edgerelease.FieldNotes:
 		m.ResetNotes()

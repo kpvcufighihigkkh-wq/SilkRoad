@@ -76,6 +76,11 @@ func Sha256(v string) predicate.EdgeRelease {
 	return predicate.EdgeRelease(sql.FieldEQ(FieldSha256, v))
 }
 
+// Signature applies equality check predicate on the "signature" field. It's identical to SignatureEQ.
+func Signature(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldEQ(FieldSignature, v))
+}
+
 // Notes applies equality check predicate on the "notes" field. It's identical to NotesEQ.
 func Notes(v string) predicate.EdgeRelease {
 	return predicate.EdgeRelease(sql.FieldEQ(FieldNotes, v))
@@ -324,6 +329,81 @@ func Sha256EqualFold(v string) predicate.EdgeRelease {
 // Sha256ContainsFold applies the ContainsFold predicate on the "sha256" field.
 func Sha256ContainsFold(v string) predicate.EdgeRelease {
 	return predicate.EdgeRelease(sql.FieldContainsFold(FieldSha256, v))
+}
+
+// SignatureEQ applies the EQ predicate on the "signature" field.
+func SignatureEQ(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldEQ(FieldSignature, v))
+}
+
+// SignatureNEQ applies the NEQ predicate on the "signature" field.
+func SignatureNEQ(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldNEQ(FieldSignature, v))
+}
+
+// SignatureIn applies the In predicate on the "signature" field.
+func SignatureIn(vs ...string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldIn(FieldSignature, vs...))
+}
+
+// SignatureNotIn applies the NotIn predicate on the "signature" field.
+func SignatureNotIn(vs ...string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldNotIn(FieldSignature, vs...))
+}
+
+// SignatureGT applies the GT predicate on the "signature" field.
+func SignatureGT(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldGT(FieldSignature, v))
+}
+
+// SignatureGTE applies the GTE predicate on the "signature" field.
+func SignatureGTE(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldGTE(FieldSignature, v))
+}
+
+// SignatureLT applies the LT predicate on the "signature" field.
+func SignatureLT(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldLT(FieldSignature, v))
+}
+
+// SignatureLTE applies the LTE predicate on the "signature" field.
+func SignatureLTE(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldLTE(FieldSignature, v))
+}
+
+// SignatureContains applies the Contains predicate on the "signature" field.
+func SignatureContains(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldContains(FieldSignature, v))
+}
+
+// SignatureHasPrefix applies the HasPrefix predicate on the "signature" field.
+func SignatureHasPrefix(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldHasPrefix(FieldSignature, v))
+}
+
+// SignatureHasSuffix applies the HasSuffix predicate on the "signature" field.
+func SignatureHasSuffix(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldHasSuffix(FieldSignature, v))
+}
+
+// SignatureIsNil applies the IsNil predicate on the "signature" field.
+func SignatureIsNil() predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldIsNull(FieldSignature))
+}
+
+// SignatureNotNil applies the NotNil predicate on the "signature" field.
+func SignatureNotNil() predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldNotNull(FieldSignature))
+}
+
+// SignatureEqualFold applies the EqualFold predicate on the "signature" field.
+func SignatureEqualFold(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldEqualFold(FieldSignature, v))
+}
+
+// SignatureContainsFold applies the ContainsFold predicate on the "signature" field.
+func SignatureContainsFold(v string) predicate.EdgeRelease {
+	return predicate.EdgeRelease(sql.FieldContainsFold(FieldSignature, v))
 }
 
 // NotesEQ applies the EQ predicate on the "notes" field.

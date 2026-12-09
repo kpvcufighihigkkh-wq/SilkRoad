@@ -59,6 +59,7 @@ func (h *OTAHandler) UploadRelease(c *gin.Context) {
 	resp, err := h.svc.UploadRelease(c.Request.Context(), service.OTAUploadInput{
 		Version:   c.PostForm("version"),
 		FileName:  fileHeader.Filename,
+		Signature: c.PostForm("signature"),
 		Notes:     c.PostForm("notes"),
 		CreatedBy: createdBy,
 		Reader:    src,

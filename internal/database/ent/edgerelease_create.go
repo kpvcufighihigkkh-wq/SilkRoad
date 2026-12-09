@@ -46,6 +46,20 @@ func (_c *EdgeReleaseCreate) SetSha256(v string) *EdgeReleaseCreate {
 	return _c
 }
 
+// SetSignature sets the "signature" field.
+func (_c *EdgeReleaseCreate) SetSignature(v string) *EdgeReleaseCreate {
+	_c.mutation.SetSignature(v)
+	return _c
+}
+
+// SetNillableSignature sets the "signature" field if the given value is not nil.
+func (_c *EdgeReleaseCreate) SetNillableSignature(v *string) *EdgeReleaseCreate {
+	if v != nil {
+		_c.SetSignature(*v)
+	}
+	return _c
+}
+
 // SetNotes sets the "notes" field.
 func (_c *EdgeReleaseCreate) SetNotes(v string) *EdgeReleaseCreate {
 	_c.mutation.SetNotes(v)
@@ -196,6 +210,11 @@ func (_c *EdgeReleaseCreate) check() error {
 			return &ValidationError{Name: "sha256", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.sha256": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.Signature(); ok {
+		if err := edgerelease.SignatureValidator(v); err != nil {
+			return &ValidationError{Name: "signature", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.signature": %w`, err)}
+		}
+	}
 	if v, ok := _c.mutation.Notes(); ok {
 		if err := edgerelease.NotesValidator(v); err != nil {
 			return &ValidationError{Name: "notes", err: fmt.Errorf(`ent: validator failed for field "EdgeRelease.notes": %w`, err)}
@@ -259,6 +278,10 @@ func (_c *EdgeReleaseCreate) createSpec() (*EdgeRelease, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.Sha256(); ok {
 		_spec.SetField(edgerelease.FieldSha256, field.TypeString, value)
 		_node.Sha256 = value
+	}
+	if value, ok := _c.mutation.Signature(); ok {
+		_spec.SetField(edgerelease.FieldSignature, field.TypeString, value)
+		_node.Signature = value
 	}
 	if value, ok := _c.mutation.Notes(); ok {
 		_spec.SetField(edgerelease.FieldNotes, field.TypeString, value)
