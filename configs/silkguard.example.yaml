@@ -1,0 +1,64 @@
+# IGH-SilkGuard 双机热备配置示例（ADR-19）
+#
+# 用法：
+#   silkguard -config configs/silkguard.yaml
+#   SILKGUARD_CONFIG=configs/silkguard.yaml silkguard
+#
+# 两台服务器各部署一份，ROLE 一主一备；其余拓扑参数相同。
+# 单机部署不安装 SilkGuard，igh-center 默认即 RW 模式，行为不变。
+#
+# 环境变量覆盖（地址类键不必改文件）：
+#   SILKGUARD_ROLE / SILKGUARD_LISTEN / SILKGUARD_PEER_URL /
+#   SILKGUARD_CENTER_URL / SILKGUARD_PEER_CENTER_URL / SILKGUARD_POSTGRES_DSN
+
+# 本节点标识，用于心跳与日志。
+NODE_ID: silkguard-001
+
+# 初始角色：active（主）| standby（备）。启动时会把该角色同步给本机 center。
+ROLE: standby
+
+# SilkGuard 自身 HTTP 监听地址（心跳 / health / status）。
+LISTEN: "0.0.0.0:8888"
+
+# 对端 SilkGuard 地址。
+PEER_URL: "http://192.168.1.102:8888"
+
+# 心跳间隔与判定失联的时长；timeout 必须大于 interval。
+HEARTBEAT_INTERVAL: "2s"
+HEARTBEAT_TIMEOUT: "10s"
+
+# 本机 PostgreSQL 连接串；留空 = 不监控数据库（只按心跳判断）。
+# 有 DSN 时会查询 pg_is_in_recovery() 并在提升后轮询确认。
+POSTGRES_DSN: ""
+
+# 可选的复制延迟查询（返回单值字节数），留空 = 跳过延迟检查。
+# 例：REPLICATION_LAG_QUERY: "SELECT pg_wal_lsn_diff(pg_last_wal_receive_lsn(), pg_last_wal_replay_lsn())"
+REPLICATION_LAG_QUERY: ""
+
+# 允许提升的最大复制延迟（字节），默认 10 MiB。
+MAX_LAG_BYTES: 10485760
+
+# 提升命令；留空 = 不自动提升，只记录严重告警等待人工介入。
+# 例（Linux）：PROMOTE_COMMAND: "pg_ctl promote -D /var/lib/postgresql/data"
+PROMOTE_COMMAND: ""
+
+# 等待提升完成的最长时间。
+PROMOTE_TIMEOUT: "30s"
+
+# 本机 igh-center 地址（内部 HA 接口只接受本机回环调用）。
+CENTER_URL: "http://localhost:8201"
+
+# 对端 igh-center 地址；提升前用它二次确认对端确实不可用，防止网络分区导致双主。
+PEER_CENTER_URL: "http://192.168.1.102:8201"
+
+CENTER_HEALTH_PATH: "/health"
+CENTER_ACTIVATE_PATH: "/internal/ha/activate"
+CENTER_STANDBY_PATH: "/internal/ha/standby"
+
+# 提升前隔离对端的命令；留空 = 不隔离。执行失败只告警，不阻断提升。
+# 例：FENCING_COMMAND: "ssh root@192.168.1.102 'systemctl stop igh-center'"
+FENCING_COMMAND: ""
+FENCING_TIMEOUT: "10s"
+
+# 日志落盘目录；留空 = 仅 stdout。
+LOG_FILE: ""

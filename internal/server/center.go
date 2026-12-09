@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -38,6 +39,9 @@ type CenterServer struct {
 	otaService *service.OTAService
 	// hub 是 WebSocket 实时推送中心（ADR-13）。
 	hub *realtime.Hub
+	// haWritable 是读写模式开关（ADR-19）：true=RW（默认），false=RO。
+	// 由 SilkGuard 通过 /internal/ha/* 控制；单机部署始终为 true。
+	haWritable atomic.Bool
 }
 
 // applyTrustedProxies 用环境变量配置 Gin 的可信代理。
@@ -258,7 +262,9 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 	}
 
 	// 注册路由
+	s.haWritable.Store(true)
 	s.registerRoutes()
+	s.registerHARoutes()
 
 	// 托管管理后台前端：一个端口同时提供 API 与页面，现场不需要另装 Node。
 	// 产物缺失时只告警，纯 API 部署不受影响。
@@ -276,6 +282,9 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 func (s *CenterServer) registerRoutes() {
 	// API v1路由组
 	v1 := s.router.Group("/v1")
+	// 待机只读模式（ADR-19）：写请求一律 503。挂在组上而不是逐个路由，
+	// 新增写接口时不会漏掉；GET 查询在看板上仍可用。
+	v1.Use(s.haWriteGuard())
 
 	// 公开路由（不需要认证）
 	{
