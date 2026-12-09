@@ -352,6 +352,17 @@ func (s *EdgeServer) registerRoutes() {
 			modules.POST("/:id/status", moduleHandler.UpdateStatus) // 更新状态
 		}
 
+		// 报表：边端落纱计数统计（EDGE-015）。
+		//
+		// 只统计本机产生的落纱，不做跨边端汇总；只读接口，operator 及以上可查。
+		reportService := service.NewReportService(s.client)
+		reportHandler := edgev1.NewReportHandler(reportService)
+
+		reports := authorized.Group("/reports")
+		{
+			reports.GET("/doffing-stats", reportHandler.DoffingStats)
+		}
+
 		// 数据同步
 		sync := authorized.Group("/sync")
 		{
