@@ -1,0 +1,36 @@
+# 标签打印机配置示例（EDGE-040 ~ EDGE-043）
+#
+# 用法：在边端 YAML / 环境变量里设置
+#   EDGE_PRINTER_FILE: configs/printers.yaml
+# 留空表示本边端不打印，相关接口返回 503。
+#
+# 说明：
+#   - 配置写错（模板语法、重复 code、未知协议）会让边端启动即失败。
+#   - 模板是 Go text/template，渲染数据由调用方传入 JSON 对象，
+#     字段写成 {{.bobbin_number}} 这种形式。
+#   - 打印是"入队即返回"：真实送达结果看 GET /v1/edge/printers
+#     的 printed / failed 计数；POST /v1/edge/printers/:code/check
+#     可主动探测端口（只建连不写数据，不会打空标签）。
+
+queue_size: 64
+
+templates:
+  # 丝锭标签：ZPL，3×1 英寸
+  bobbin: |
+    ^XA
+    ^CI28
+    ^FO20,20^A0N,30,30^FD{{.bobbin_number}}^FS
+    ^FO20,60^A0N,24,24^FDLot: {{.lot_code}}^FS
+    ^FO20,95^A0N,24,24^FDGrade: {{.grade}}^FS
+    ^FO20,130^BY2^BCN,60,Y,N,N^FD{{.bobbin_number}}^FS
+    ^XZ
+
+printers:
+  # 卷绕工位丝锭标签机（Zebra，RAW 9100）
+  - code: label-bobbin-01
+    protocol: zpl          # zpl（默认）| raw；Eidos/Macsa 待现场协议文档
+    host: 192.168.5.61
+    port: 9100             # 默认 9100
+    timeout_sec: 5         # 默认 5
+    retries: 2             # 默认 2，发送失败后的重试次数（不含首次）
+    template: bobbin       # 默认模板；print 请求可覆盖

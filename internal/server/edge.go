@@ -18,6 +18,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
+	"github.com/yourusername/igh-silkroad/internal/edge/printer"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
 )
@@ -36,6 +37,10 @@ type EdgeServer struct {
 
 	// loginAllowedPrefixes 是登录来源白名单（EDGE-065）。空切片表示不限制。
 	loginAllowedPrefixes []netip.Prefix
+
+	// printerMgr 是标签打印机管理器（EDGE-040~043）。
+	// nil 表示本边端未配置打印，相关接口统一返回 503。
+	printerMgr *printer.Manager
 }
 
 // NewEdgeServer 创建边端服务器
@@ -153,6 +158,73 @@ func (s *EdgeServer) AttachPLC(mgr *plc.Manager, queue *plc.Queue) {
 	})
 }
 
+// AttachPrinter 挂上标签打印机管理器（EDGE-040~043）。
+//
+// 必须在 Start 之前调用；打印机的队列与消费者由管理器自己管理，
+// 这里只提供查询与触发接口。
+func (s *EdgeServer) AttachPrinter(mgr *printer.Manager) {
+	s.printerMgr = mgr
+}
+
+// requirePrinter 在未配置打印机时统一回 503。
+func (s *EdgeServer) requirePrinter(c *gin.Context) bool {
+	if s.printerMgr == nil {
+		c.JSON(http.StatusServiceUnavailable, api.Error(503, "本边端未配置打印机（EDGE_PRINTER_FILE 为空）"))
+		return false
+	}
+	return true
+}
+
+func (s *EdgeServer) listPrinters(c *gin.Context) {
+	if !s.requirePrinter(c) {
+		return
+	}
+	c.JSON(http.StatusOK, api.Success(gin.H{"printers": s.printerMgr.Status()}))
+}
+
+func (s *EdgeServer) listPrinterTemplates(c *gin.Context) {
+	if !s.requirePrinter(c) {
+		return
+	}
+	c.JSON(http.StatusOK, api.Success(gin.H{"templates": s.printerMgr.TemplateNames()}))
+}
+
+type printLabelReq struct {
+	// Template 留空时用打印机的默认模板。
+	Template string         `json:"template"`
+	Data     map[string]any `json:"data"`
+}
+
+func (s *EdgeServer) printLabel(c *gin.Context) {
+	if !s.requirePrinter(c) {
+		return
+	}
+	var req printLabelReq
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, api.Error(400, "请求体解析失败: "+err.Error()))
+		return
+	}
+	if err := s.printerMgr.Print(c.Param("code"), req.Template, req.Data); err != nil {
+		c.JSON(http.StatusBadRequest, api.Error(400, err.Error()))
+		return
+	}
+	// 入队即返回：真实送达结果看 GET /v1/edge/printers 的 printed/failed。
+	c.JSON(http.StatusOK, api.Success(gin.H{"queued": true}))
+}
+
+func (s *EdgeServer) checkPrinter(c *gin.Context) {
+	if !s.requirePrinter(c) {
+		return
+	}
+	st, err := s.printerMgr.Check(c.Param("code"))
+	if st.Code == "" {
+		c.JSON(http.StatusNotFound, api.Error(404, err.Error()))
+		return
+	}
+	// 探测失败不是服务错误：打印机断电/换纸本来就该让调用方看到离线状态。
+	c.JSON(http.StatusOK, api.Success(st))
+}
+
 // registerRoutes 注册路由
 func (s *EdgeServer) registerRoutes() {
 	// API v1路由组
@@ -212,6 +284,18 @@ func (s *EdgeServer) registerRoutes() {
 			bobbins.PUT("/:id/inspect", bobbinHandler.InspectBobbin)     // 质检
 			bobbins.PUT("/:id/status", bobbinHandler.UpdateBobbinStatus) // 更新状态
 			bobbins.POST("/:id/print", bobbinHandler.MarkBobbinPrinted)  // 标记已打印
+		}
+
+		// 标签打印（EDGE-040 ~ EDGE-043）
+		//
+		// 必须挂在认证路由下：打印会真的出纸，不能任何能访问 8081 的
+		// 机器都能触发。未配置打印机时接口返回 503，而不是假装成功。
+		printers := authorized.Group("/printers")
+		{
+			printers.GET("", s.listPrinters)                   // 打印机状态
+			printers.GET("/templates", s.listPrinterTemplates) // 已加载模板
+			printers.POST("/:code/print", s.printLabel)        // 渲染并入队
+			printers.POST("/:code/check", s.checkPrinter)      // 主动探测
 		}
 
 		// 托盘点：包装线创建托盘、码入丝锭、称重封托

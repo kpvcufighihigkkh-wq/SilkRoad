@@ -18,6 +18,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
+	"github.com/yourusername/igh-silkroad/internal/edge/printer"
 	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -376,6 +377,26 @@ func run(ctx context.Context, cfg *config.Config) error {
 		edgeServer.AttachPLC(mgr, queue)
 		log.Printf("🏭 PLC 采集已启用: %d 台设备, %d 条规则",
 			len(plcFile.Devices), len(plcFile.Rules))
+	}
+
+	// 标签打印（EDGE-040 ~ EDGE-043）。
+	//
+	// 未配置 EDGE_PRINTER_FILE 时不打印：人工贴标的工位不该因为没配打印机
+	// 而报错。文件配了但读不了或写错，启动即失败——静默降级会让人以为
+	// 标签已经打出来了。
+	if cfg.EdgePrinterFile != "" {
+		pFile, err := printer.LoadFile(cfg.EdgePrinterFile)
+		if err != nil {
+			return fmt.Errorf("打印机配置加载失败: %w", err)
+		}
+		printerMgr, err := printer.NewManager(pFile)
+		if err != nil {
+			return fmt.Errorf("打印机初始化失败: %w", err)
+		}
+		edgeServer.AttachPrinter(printerMgr)
+		defer printerMgr.Close()
+		log.Printf("🖨️  标签打印已启用: %d 台打印机, %d 个模板",
+			len(pFile.Printers), len(pFile.Templates))
 	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)

@@ -78,6 +78,8 @@ var knownEnvKeys = []string{
 	"EDGE_LOGIN_ALLOWED_CIDRS",
 	"EDGE_LOG_FILE",
 	"CENTER_LOG_FILE",
+	"EDGE_PLC_FILE",
+	"EDGE_PRINTER_FILE",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -111,6 +113,11 @@ type Config struct {
 	// 空 = 不采集 PLC。与主配置分开的原因：点表随现场机械布局变化，
 	// 改它不应触碰数据库连接、口令这类启动关键项。
 	EdgePLCFile string
+
+	// EdgePrinterFile 是标签打印机配置文件路径（EDGE-040）。
+	//
+	// 空 = 本边端不打印。打印机 IP 与标签模板随工位变化，与主配置分开。
+	EdgePrinterFile string
 
 	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
 	//
@@ -148,6 +155,7 @@ type fileConfig struct {
 	EdgeAdminPassword    string  `yaml:"EDGE_ADMIN_PASSWORD"`
 	EdgeBootstrapDisable *bool   `yaml:"EDGE_BOOTSTRAP_DISABLE"`
 	EdgePLCFile          string  `yaml:"EDGE_PLC_FILE"`
+	EdgePrinterFile      string  `yaml:"EDGE_PRINTER_FILE"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -333,6 +341,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgePLCFile != "" {
 		c.EdgePLCFile = f.EdgePLCFile
 	}
+	if f.EdgePrinterFile != "" {
+		c.EdgePrinterFile = f.EdgePrinterFile
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -362,6 +373,7 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("EDGE_ADMIN_USERNAME", &c.EdgeAdminUsername)
 	setStr("EDGE_ADMIN_PASSWORD", &c.EdgeAdminPassword)
 	setStr("EDGE_PLC_FILE", &c.EdgePLCFile)
+	setStr("EDGE_PRINTER_FILE", &c.EdgePrinterFile)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
