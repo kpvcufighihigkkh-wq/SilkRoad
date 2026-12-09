@@ -5,6 +5,7 @@ import {
   AppstoreOutlined,
   BarChartOutlined,
   CarOutlined,
+  CloudUploadOutlined,
   ContainerOutlined,
   InboxOutlined,
   LogoutOutlined,
@@ -62,6 +63,7 @@ export default function MainLayout() {
       children: [
         { key: '/system/users', icon: <TeamOutlined />, label: '用户' },
         { key: '/system/edges', icon: <ClusterOutlined />, label: '设备' },
+        { key: '/system/ota', icon: <CloudUploadOutlined />, label: '系统更新' },
       ],
     })
   }

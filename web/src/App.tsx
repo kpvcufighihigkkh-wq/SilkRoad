@@ -17,6 +17,7 @@ import CartonDetailPage from '@/pages/CartonDetailPage'
 import ModulesPage from '@/pages/ModulesPage'
 import SystemUsersPage from '@/pages/SystemUsersPage'
 import SystemEdgesPage from '@/pages/SystemEdgesPage'
+import SystemOtaPage from '@/pages/SystemOtaPage'
 
 /**
  * AuthGate 负责两件事：
@@ -124,6 +125,14 @@ export default function App() {
             element={
               <RequireAdmin>
                 <SystemEdgesPage />
+              </RequireAdmin>
+            }
+          />
+          <Route
+            path="system/ota"
+            element={
+              <RequireAdmin>
+                <SystemOtaPage />
               </RequireAdmin>
             }
           />
