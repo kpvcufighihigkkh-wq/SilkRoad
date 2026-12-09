@@ -19,6 +19,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/edge/printer"
+	"github.com/yourusername/igh-silkroad/internal/edge/sorting"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
 )
@@ -41,6 +42,10 @@ type EdgeServer struct {
 	// printerMgr 是标签打印机管理器（EDGE-040~043）。
 	// nil 表示本边端未配置打印，相关接口统一返回 503。
 	printerMgr *printer.Manager
+
+	// sortingSvc 是自动分拣决策（EDGE-022）。
+	// nil 表示本边端未配置分拣分区，相关接口统一返回 503。
+	sortingSvc *sorting.Service
 }
 
 // NewEdgeServer 创建边端服务器
@@ -156,6 +161,13 @@ func (s *EdgeServer) AttachPLC(mgr *plc.Manager, queue *plc.Queue) {
 		}
 		c.JSON(http.StatusOK, api.Success(gin.H{"device": code, "values": values}))
 	})
+}
+
+// AttachSorting 挂上自动分拣决策服务（EDGE-022）。
+//
+// 必须在 Start 之前调用；只提供决策查询，执行机构协议未提供。
+func (s *EdgeServer) AttachSorting(svc *sorting.Service) {
+	s.sortingSvc = svc
 }
 
 // AttachPrinter 挂上标签打印机管理器（EDGE-040~043）。
@@ -286,6 +298,16 @@ func (s *EdgeServer) registerRoutes() {
 			bobbins.PUT("/:id/status", bobbinHandler.UpdateBobbinStatus) // 更新状态
 			bobbins.POST("/:id/print", bobbinHandler.MarkBobbinPrinted)  // 标记已打印
 		}
+
+		// 自动分拣决策（EDGE-022）。
+		//
+		// 只给决策：等级 → 分区由 EDGE_SORTING_FILE 配置，执行机构协议未提供。
+		sortingHandler := edgev1.NewSortingHandler(s.sortingSvc, bobbinService)
+		sortingGroup := authorized.Group("/sorting")
+		{
+			sortingGroup.GET("/zones", sortingHandler.ListZones)
+		}
+		bobbins.GET("/:id/sorting-decision", sortingHandler.BobbinDecision)
 
 		// 标签打印（EDGE-040 ~ EDGE-043）
 		//

@@ -82,6 +82,7 @@ var knownEnvKeys = []string{
 	"EDGE_PRINTER_FILE",
 	"EDGE_RETENTION_FILE",
 	"ALARM_WEBHOOK",
+	"EDGE_SORTING_FILE",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -125,6 +126,12 @@ type Config struct {
 	//
 	// 空 = 不自动清理。清理只删已同步的旧记录，未同步数据永不删除。
 	EdgeRetentionFile string
+
+	// EdgeSortingFile 是自动分拣分区配置路径（EDGE-022）。
+	//
+	// 空 = 不启用分拣决策。分区与执行机构协议分开：决策先落地，
+	// 执行器接入后再消费同一套决策结果。
+	EdgeSortingFile string
 
 	// AlarmWebhook 是告警 Webhook 接收地址（ADR-16 / CTR-063）。
 	//
@@ -171,6 +178,7 @@ type fileConfig struct {
 	EdgePrinterFile      string  `yaml:"EDGE_PRINTER_FILE"`
 	EdgeRetentionFile    string  `yaml:"EDGE_RETENTION_FILE"`
 	AlarmWebhook         string  `yaml:"ALARM_WEBHOOK"`
+	EdgeSortingFile      string  `yaml:"EDGE_SORTING_FILE"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -365,6 +373,9 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.AlarmWebhook != "" {
 		c.AlarmWebhook = f.AlarmWebhook
 	}
+	if f.EdgeSortingFile != "" {
+		c.EdgeSortingFile = f.EdgeSortingFile
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -397,6 +408,7 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("EDGE_PRINTER_FILE", &c.EdgePrinterFile)
 	setStr("EDGE_RETENTION_FILE", &c.EdgeRetentionFile)
 	setStr("ALARM_WEBHOOK", &c.AlarmWebhook)
+	setStr("EDGE_SORTING_FILE", &c.EdgeSortingFile)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {

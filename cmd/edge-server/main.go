@@ -20,6 +20,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/edge/printer"
 	"github.com/yourusername/igh-silkroad/internal/edge/retention"
+	"github.com/yourusername/igh-silkroad/internal/edge/sorting"
 	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -468,6 +469,23 @@ func run(ctx context.Context, cfg *config.Config) error {
 		defer printerMgr.Close()
 		log.Printf("🖨️  标签打印已启用: %d 台打印机, %d 个模板",
 			len(pFile.Printers), len(pFile.Templates))
+	}
+
+	// 自动分拣决策（EDGE-022）。
+	//
+	// 未配置 EDGE_SORTING_FILE 时不启用：人工分拣的工位不需要分区决策。
+	// 配置写错（分区重复、等级跨区）启动即失败——决策错了比没有更危险。
+	if cfg.EdgeSortingFile != "" {
+		sortingFile, err := sorting.LoadFile(cfg.EdgeSortingFile)
+		if err != nil {
+			return fmt.Errorf("分拣配置加载失败: %w", err)
+		}
+		sortingSvc, err := sorting.NewService(sortingFile)
+		if err != nil {
+			return fmt.Errorf("分拣决策初始化失败: %w", err)
+		}
+		edgeServer.AttachSorting(sortingSvc)
+		log.Printf("🧭 自动分拣决策已启用: %d 个分区", len(sortingSvc.Zones()))
 	}
 
 	// 分类型保留期与自动清理（EDGE-053/054）。
