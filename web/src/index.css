@@ -11,6 +11,21 @@ body {
     'Microsoft YaHei', sans-serif;
 }
 
+/* 主题（FE-003）：AntD 令牌负责组件配色，这里只兜住页面级底色，
+   避免深色模式下出现白底闪烁或登录页刺眼。 */
+.login-page {
+  background: #f5f5f5;
+}
+
+html[data-theme='dark'] body {
+  background: #141414;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+html[data-theme='dark'] .login-page {
+  background: #141414;
+}
+
 /* 等宽字体用于批次号、设备编码等标识字段，便于比对 */
 .mono {
   font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;

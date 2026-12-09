@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate, useOutlet, useLocation } from 'react-router-dom'
-import { Avatar, Dropdown, Layout, Menu, Typography, type MenuProps } from 'antd'
+import { Avatar, Button, Dropdown, Layout, Menu, Tag, Tooltip, Typography, theme, type MenuProps } from 'antd'
 import {
   AppstoreOutlined,
   BarChartOutlined,
@@ -9,12 +9,16 @@ import {
   ContainerOutlined,
   InboxOutlined,
   LogoutOutlined,
+  MoonOutlined,
   SettingOutlined,
+  SunOutlined,
   TeamOutlined,
   ClusterOutlined,
   UserOutlined,
 } from '@ant-design/icons'
 import { clearSession, getUser, type Role } from '@/auth/session'
+import { useOnlineStatus } from '@/api/online'
+import { useTheme } from '@/theme'
 
 const { Header, Sider, Content } = Layout
 const { Text } = Typography
@@ -39,6 +43,9 @@ export default function MainLayout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [collapsed, setCollapsed] = useState(false)
+  const { token } = theme.useToken()
+  const { mode, toggle: toggleTheme } = useTheme()
+  const online = useOnlineStatus()
 
   const user = getUser()
 
@@ -106,7 +113,7 @@ export default function MainLayout() {
       <Layout>
         <Header
           style={{
-            background: '#fff',
+            background: token.colorBgContainer,
             padding: '0 24px',
             display: 'flex',
             justifyContent: 'flex-end',
@@ -114,6 +121,22 @@ export default function MainLayout() {
             gap: 12,
           }}
         >
+          {/* 离线指示（FE-023）：只反映本机网络，服务端可达性由请求报错与实时标签呈现 */}
+          <Tooltip title={online ? '本机网络正常' : '本机网络已断开，数据可能无法同步'}>
+            <Tag color={online ? 'success' : 'error'} style={{ marginInlineEnd: 0 }}>
+              {online ? '在线' : '离线'}
+            </Tag>
+          </Tooltip>
+
+          <Tooltip title={mode === 'dark' ? '切换为浅色主题' : '切换为深色主题'}>
+            <Button
+              type="text"
+              aria-label="切换主题"
+              icon={mode === 'dark' ? <SunOutlined /> : <MoonOutlined />}
+              onClick={toggleTheme}
+            />
+          </Tooltip>
+
           <Text type="secondary">{user ? ROLE_LABEL[user.role] : ''}</Text>
 
           <Dropdown

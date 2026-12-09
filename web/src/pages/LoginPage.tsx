@@ -37,11 +37,11 @@ export default function LoginPage() {
 
   return (
     <div
+      className="login-page"
       style={{
         height: '100%',
         display: 'grid',
         placeItems: 'center',
-        background: '#f5f5f5',
       }}
     >
       <Card style={{ width: 360 }}>
