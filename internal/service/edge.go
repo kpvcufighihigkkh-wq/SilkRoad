@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
@@ -124,6 +125,30 @@ func (s *EdgeService) UpdateHeartbeat(ctx context.Context, code string) error {
 		Save(ctx)
 	if err != nil {
 		return fmt.Errorf("update heartbeat: %w", err)
+	}
+	if affected == 0 {
+		return ErrEdgeNotRegistered
+	}
+	return nil
+}
+
+// UpdateVersion 记录边端上报的软件版本（EDGE-087）。
+//
+// 空值不覆盖：边端没启用版本上报时，不能把它已知的版本抹掉。
+func (s *EdgeService) UpdateVersion(ctx context.Context, code, version string) error {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return nil
+	}
+	if len(version) > 50 {
+		version = version[:50]
+	}
+	affected, err := s.client.Edge.Update().
+		Where(edge.EdgeCodeEQ(code)).
+		SetVersion(version).
+		Save(ctx)
+	if err != nil {
+		return fmt.Errorf("update version: %w", err)
 	}
 	if affected == 0 {
 		return ErrEdgeNotRegistered

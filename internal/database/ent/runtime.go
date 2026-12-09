@@ -15,6 +15,8 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/module"
@@ -579,6 +581,146 @@ func init() {
 	edgeDescID := edgeFields[0].Descriptor()
 	// edge.DefaultID holds the default value on creation for the id field.
 	edge.DefaultID = edgeDescID.Default.(func() uuid.UUID)
+	edgereleaseFields := schema.EdgeRelease{}.Fields()
+	_ = edgereleaseFields
+	// edgereleaseDescVersion is the schema descriptor for version field.
+	edgereleaseDescVersion := edgereleaseFields[1].Descriptor()
+	// edgerelease.VersionValidator is a validator for the "version" field. It is called by the builders before save.
+	edgerelease.VersionValidator = func() func(string) error {
+		validators := edgereleaseDescVersion.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(version string) error {
+			for _, fn := range fns {
+				if err := fn(version); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgereleaseDescFileName is the schema descriptor for file_name field.
+	edgereleaseDescFileName := edgereleaseFields[2].Descriptor()
+	// edgerelease.FileNameValidator is a validator for the "file_name" field. It is called by the builders before save.
+	edgerelease.FileNameValidator = func() func(string) error {
+		validators := edgereleaseDescFileName.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(file_name string) error {
+			for _, fn := range fns {
+				if err := fn(file_name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgereleaseDescSize is the schema descriptor for size field.
+	edgereleaseDescSize := edgereleaseFields[3].Descriptor()
+	// edgerelease.SizeValidator is a validator for the "size" field. It is called by the builders before save.
+	edgerelease.SizeValidator = edgereleaseDescSize.Validators[0].(func(int64) error)
+	// edgereleaseDescSha256 is the schema descriptor for sha256 field.
+	edgereleaseDescSha256 := edgereleaseFields[4].Descriptor()
+	// edgerelease.Sha256Validator is a validator for the "sha256" field. It is called by the builders before save.
+	edgerelease.Sha256Validator = func() func(string) error {
+		validators := edgereleaseDescSha256.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(sha256 string) error {
+			for _, fn := range fns {
+				if err := fn(sha256); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgereleaseDescNotes is the schema descriptor for notes field.
+	edgereleaseDescNotes := edgereleaseFields[5].Descriptor()
+	// edgerelease.NotesValidator is a validator for the "notes" field. It is called by the builders before save.
+	edgerelease.NotesValidator = edgereleaseDescNotes.Validators[0].(func(string) error)
+	// edgereleaseDescCreatedBy is the schema descriptor for created_by field.
+	edgereleaseDescCreatedBy := edgereleaseFields[6].Descriptor()
+	// edgerelease.CreatedByValidator is a validator for the "created_by" field. It is called by the builders before save.
+	edgerelease.CreatedByValidator = edgereleaseDescCreatedBy.Validators[0].(func(string) error)
+	// edgereleaseDescCreatedAt is the schema descriptor for created_at field.
+	edgereleaseDescCreatedAt := edgereleaseFields[7].Descriptor()
+	// edgerelease.DefaultCreatedAt holds the default value on creation for the created_at field.
+	edgerelease.DefaultCreatedAt = edgereleaseDescCreatedAt.Default.(func() time.Time)
+	// edgereleaseDescID is the schema descriptor for id field.
+	edgereleaseDescID := edgereleaseFields[0].Descriptor()
+	// edgerelease.DefaultID holds the default value on creation for the id field.
+	edgerelease.DefaultID = edgereleaseDescID.Default.(func() uuid.UUID)
+	edgeupdatetaskFields := schema.EdgeUpdateTask{}.Fields()
+	_ = edgeupdatetaskFields
+	// edgeupdatetaskDescEdgeCode is the schema descriptor for edge_code field.
+	edgeupdatetaskDescEdgeCode := edgeupdatetaskFields[2].Descriptor()
+	// edgeupdatetask.EdgeCodeValidator is a validator for the "edge_code" field. It is called by the builders before save.
+	edgeupdatetask.EdgeCodeValidator = func() func(string) error {
+		validators := edgeupdatetaskDescEdgeCode.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(edge_code string) error {
+			for _, fn := range fns {
+				if err := fn(edge_code); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeupdatetaskDescTargetVersion is the schema descriptor for target_version field.
+	edgeupdatetaskDescTargetVersion := edgeupdatetaskFields[3].Descriptor()
+	// edgeupdatetask.TargetVersionValidator is a validator for the "target_version" field. It is called by the builders before save.
+	edgeupdatetask.TargetVersionValidator = func() func(string) error {
+		validators := edgeupdatetaskDescTargetVersion.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(target_version string) error {
+			for _, fn := range fns {
+				if err := fn(target_version); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// edgeupdatetaskDescForced is the schema descriptor for forced field.
+	edgeupdatetaskDescForced := edgeupdatetaskFields[5].Descriptor()
+	// edgeupdatetask.DefaultForced holds the default value on creation for the forced field.
+	edgeupdatetask.DefaultForced = edgeupdatetaskDescForced.Default.(bool)
+	// edgeupdatetaskDescMessage is the schema descriptor for message field.
+	edgeupdatetaskDescMessage := edgeupdatetaskFields[6].Descriptor()
+	// edgeupdatetask.MessageValidator is a validator for the "message" field. It is called by the builders before save.
+	edgeupdatetask.MessageValidator = edgeupdatetaskDescMessage.Validators[0].(func(string) error)
+	// edgeupdatetaskDescCreatedBy is the schema descriptor for created_by field.
+	edgeupdatetaskDescCreatedBy := edgeupdatetaskFields[7].Descriptor()
+	// edgeupdatetask.CreatedByValidator is a validator for the "created_by" field. It is called by the builders before save.
+	edgeupdatetask.CreatedByValidator = edgeupdatetaskDescCreatedBy.Validators[0].(func(string) error)
+	// edgeupdatetaskDescCreatedAt is the schema descriptor for created_at field.
+	edgeupdatetaskDescCreatedAt := edgeupdatetaskFields[8].Descriptor()
+	// edgeupdatetask.DefaultCreatedAt holds the default value on creation for the created_at field.
+	edgeupdatetask.DefaultCreatedAt = edgeupdatetaskDescCreatedAt.Default.(func() time.Time)
+	// edgeupdatetaskDescUpdatedAt is the schema descriptor for updated_at field.
+	edgeupdatetaskDescUpdatedAt := edgeupdatetaskFields[9].Descriptor()
+	// edgeupdatetask.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	edgeupdatetask.DefaultUpdatedAt = edgeupdatetaskDescUpdatedAt.Default.(func() time.Time)
+	// edgeupdatetask.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	edgeupdatetask.UpdateDefaultUpdatedAt = edgeupdatetaskDescUpdatedAt.UpdateDefault.(func() time.Time)
+	// edgeupdatetaskDescID is the schema descriptor for id field.
+	edgeupdatetaskDescID := edgeupdatetaskFields[0].Descriptor()
+	// edgeupdatetask.DefaultID holds the default value on creation for the id field.
+	edgeupdatetask.DefaultID = edgeupdatetaskDescID.Default.(func() uuid.UUID)
 	gradeFields := schema.Grade{}.Fields()
 	_ = gradeFields
 	// gradeDescGradeCode is the schema descriptor for grade_code field.

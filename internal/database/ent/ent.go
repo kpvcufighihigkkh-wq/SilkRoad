@@ -21,6 +21,8 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/module"
@@ -88,22 +90,24 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			alarm.Table:         alarm.ValidColumn,
-			auditlog.Table:      auditlog.ValidColumn,
-			barrel.Table:        barrel.ValidColumn,
-			bobbin.Table:        bobbin.ValidColumn,
-			bobbingrade.Table:   bobbingrade.ValidColumn,
-			carton.Table:        carton.ValidColumn,
-			defectcode.Table:    defectcode.ValidColumn,
-			doffing.Table:       doffing.ValidColumn,
-			edge.Table:          edge.ValidColumn,
-			grade.Table:         grade.ValidColumn,
-			lot.Table:           lot.ValidColumn,
-			module.Table:        module.ValidColumn,
-			pallet.Table:        pallet.ValidColumn,
-			productconfig.Table: productconfig.ValidColumn,
-			spinningline.Table:  spinningline.ValidColumn,
-			user.Table:          user.ValidColumn,
+			alarm.Table:          alarm.ValidColumn,
+			auditlog.Table:       auditlog.ValidColumn,
+			barrel.Table:         barrel.ValidColumn,
+			bobbin.Table:         bobbin.ValidColumn,
+			bobbingrade.Table:    bobbingrade.ValidColumn,
+			carton.Table:         carton.ValidColumn,
+			defectcode.Table:     defectcode.ValidColumn,
+			doffing.Table:        doffing.ValidColumn,
+			edge.Table:           edge.ValidColumn,
+			edgerelease.Table:    edgerelease.ValidColumn,
+			edgeupdatetask.Table: edgeupdatetask.ValidColumn,
+			grade.Table:          grade.ValidColumn,
+			lot.Table:            lot.ValidColumn,
+			module.Table:         module.ValidColumn,
+			pallet.Table:         pallet.ValidColumn,
+			productconfig.Table:  productconfig.ValidColumn,
+			spinningline.Table:   spinningline.ValidColumn,
+			user.Table:           user.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

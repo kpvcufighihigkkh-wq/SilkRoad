@@ -33,6 +33,12 @@ type Doffing func(*sql.Selector)
 // Edge is the predicate function for edge builders.
 type Edge func(*sql.Selector)
 
+// EdgeRelease is the predicate function for edgerelease builders.
+type EdgeRelease func(*sql.Selector)
+
+// EdgeUpdateTask is the predicate function for edgeupdatetask builders.
+type EdgeUpdateTask func(*sql.Selector)
+
 // Grade is the predicate function for grade builders.
 type Grade func(*sql.Selector)
 

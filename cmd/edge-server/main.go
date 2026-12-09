@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	enthook "github.com/yourusername/igh-silkroad/internal/database/ent/hook"
+	"github.com/yourusername/igh-silkroad/internal/edge/ota"
 	"github.com/yourusername/igh-silkroad/internal/edge/plc"
 	"github.com/yourusername/igh-silkroad/internal/edge/printer"
 	"github.com/yourusername/igh-silkroad/internal/edge/retention"
@@ -25,6 +26,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
+	"github.com/yourusername/igh-silkroad/internal/version"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -503,6 +505,41 @@ func run(ctx context.Context, cfg *config.Config) error {
 		}
 		retMgr.Start(ctx)
 		log.Printf("🧹 保留期清理已启用（默认 %d 天，只删已同步记录）", retFile.DefaultDays)
+	}
+
+	// 边端更新（ADR-22 / EDGE-080 ~ EDGE-096）。
+	//
+	// 始终启用：是否更新由中心的更新任务决定，边端只是周期性询问。
+	// 没有任务时每次只发一个轻量 GET，不会产生副作用。版本包默认落在
+	// 数据库同目录的 ota 下（OTA_DIR 可覆盖），重启后仍能查到。
+	otaDir := strings.TrimSpace(cfg.OTADir)
+	if otaDir == "" {
+		if dataDir := dataDirForDatabasePath(dbPath); dataDir != "" {
+			otaDir = filepath.Join(dataDir, "ota")
+		} else {
+			otaDir = "ota"
+		}
+	}
+	otaChecker, err := ota.New(ota.Config{
+		CenterURL:      centerURL,
+		EdgeCode:       edgeID,
+		Token:          centerToken,
+		Dir:            otaDir,
+		Hook:           cfg.OTAHook,
+		CurrentVersion: version.Version,
+		Interval:       syncInterval,
+	})
+	if err != nil {
+		return fmt.Errorf("OTA 检查初始化失败: %w", err)
+	}
+	otaChecker.Start(ctx)
+	switch {
+	case cfg.OTAHook == "":
+		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（未配置 OTA_HOOK，只下载校验）",
+			otaDir, version.Version)
+	default:
+		log.Printf("⬆️  更新检查已启用: 目录 %s, 当前版本 %s（校验通过后执行 OTA_HOOK）",
+			otaDir, version.Version)
 	}
 
 	log.Printf("✅ Edge server initialized (ID: %s)", edgeID)

@@ -83,6 +83,8 @@ var knownEnvKeys = []string{
 	"EDGE_RETENTION_FILE",
 	"ALARM_WEBHOOK",
 	"EDGE_SORTING_FILE",
+	"OTA_DIR",
+	"OTA_HOOK",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -139,6 +141,19 @@ type Config struct {
 	// 不影响告警落库与解除。
 	AlarmWebhook string
 
+	// OTADir 是更新包的存储根目录（ADR-22 / CTR-090）。
+	//
+	// 中心端用于保存上传的版本包，边端用于暂存下载结果。空值使用
+	// 「数据目录下的 ota」：版本包必须落在固定位置，重启后还要能查到。
+	OTADir string
+
+	// OTAHook 是边端校验通过后执行的安装命令（ADR-22）。
+	//
+	// 空 = 只下载并校验，把包放在暂存目录等人工处理。中心不负责替换
+	// 现场程序文件：装包动作与安装路径因部署方式而异，必须由现场
+	// 显式配置，不能由本程序猜。
+	OTAHook string
+
 	// EdgeLoginAllowedCIDRs 是边端登录来源 IP 白名单（EDGE-065）。
 	//
 	// 空列表 = 不限制，这是开发默认值；生产必须填写：边端工位账号一旦
@@ -179,6 +194,8 @@ type fileConfig struct {
 	EdgeRetentionFile    string  `yaml:"EDGE_RETENTION_FILE"`
 	AlarmWebhook         string  `yaml:"ALARM_WEBHOOK"`
 	EdgeSortingFile      string  `yaml:"EDGE_SORTING_FILE"`
+	OTADir               string  `yaml:"OTA_DIR"`
+	OTAHook              string  `yaml:"OTA_HOOK"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -376,6 +393,12 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgeSortingFile != "" {
 		c.EdgeSortingFile = f.EdgeSortingFile
 	}
+	if f.OTADir != "" {
+		c.OTADir = f.OTADir
+	}
+	if f.OTAHook != "" {
+		c.OTAHook = f.OTAHook
+	}
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
@@ -409,6 +432,8 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("EDGE_RETENTION_FILE", &c.EdgeRetentionFile)
 	setStr("ALARM_WEBHOOK", &c.AlarmWebhook)
 	setStr("EDGE_SORTING_FILE", &c.EdgeSortingFile)
+	setStr("OTA_DIR", &c.OTADir)
+	setStr("OTA_HOOK", &c.OTAHook)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {

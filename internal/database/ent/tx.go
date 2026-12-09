@@ -30,6 +30,10 @@ type Tx struct {
 	Doffing *DoffingClient
 	// Edge is the client for interacting with the Edge builders.
 	Edge *EdgeClient
+	// EdgeRelease is the client for interacting with the EdgeRelease builders.
+	EdgeRelease *EdgeReleaseClient
+	// EdgeUpdateTask is the client for interacting with the EdgeUpdateTask builders.
+	EdgeUpdateTask *EdgeUpdateTaskClient
 	// Grade is the client for interacting with the Grade builders.
 	Grade *GradeClient
 	// Lot is the client for interacting with the Lot builders.
@@ -184,6 +188,8 @@ func (tx *Tx) init() {
 	tx.DefectCode = NewDefectCodeClient(tx.config)
 	tx.Doffing = NewDoffingClient(tx.config)
 	tx.Edge = NewEdgeClient(tx.config)
+	tx.EdgeRelease = NewEdgeReleaseClient(tx.config)
+	tx.EdgeUpdateTask = NewEdgeUpdateTaskClient(tx.config)
 	tx.Grade = NewGradeClient(tx.config)
 	tx.Lot = NewLotClient(tx.config)
 	tx.Module = NewModuleClient(tx.config)

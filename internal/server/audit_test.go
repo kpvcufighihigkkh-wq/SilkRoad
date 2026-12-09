@@ -307,6 +307,9 @@ func TestAudit_AllWriteRoutesMapped(t *testing.T) {
 		"POST /v1/edges/:code/upload": {},
 		// 只读端点（GET），列在这里只是为将来改成 POST 时显式提醒
 		"POST /v1/edges/:code/base-data": {},
+		// 设备身份：OTA 任务状态上报本身就是状态机的一次落库，
+		// 表中已有完整的 updated_at + message，重复写审计只增噪声。
+		"POST /v1/edges/:code/ota/tasks/:task/status": {},
 	}
 
 	writeMethods := map[string]struct{}{

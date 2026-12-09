@@ -54,3 +54,13 @@ EDGE_LOGIN_ALLOWED_CIDRS: []
 # 告警触发与解除都会 POST 一条 JSON；投递失败只记日志，不影响告警落库。
 # 例：ALARM_WEBHOOK: "http://192.168.2.50:9000/hooks/igh-alarm"
 ALARM_WEBHOOK: ""
+
+# 边端更新包存放目录（ADR-22）。留空 = 数据库同目录下的 ota。
+# 版本包按 版本号/文件名 隔离存放，重启后仍可查到。
+OTA_DIR: ""
+
+# 版本包校验通过后执行的安装命令；留空 = 只下载校验，等待人工处理。
+# 命令通过 shell 解释，本次版本与文件路径由环境变量
+# IGH_OTA_VERSION / IGH_OTA_FILE 传入，安装脚本无需解析参数。
+# 例：OTA_HOOK: "C:\igh\install-edge.ps1"
+OTA_HOOK: ""

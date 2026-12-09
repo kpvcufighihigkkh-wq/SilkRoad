@@ -321,6 +321,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 		server.WithTrustedProxies(cfg.TrustedProxies),
 		server.WithEdgeTokenTTL(cfg.EdgeTokenTTL),
 		server.WithUIDir(cfg.UIDir),
+		server.WithOTADir(cfg.OTADir),
 	)
 
 	// 审计保留期清理：只在真实进程里显式启动。

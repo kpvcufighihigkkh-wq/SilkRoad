@@ -21,6 +21,8 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent/defectcode"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/edge"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgerelease"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/edgeupdatetask"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/grade"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/module"
@@ -40,22 +42,24 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeAlarm         = "Alarm"
-	TypeAuditLog      = "AuditLog"
-	TypeBarrel        = "Barrel"
-	TypeBobbin        = "Bobbin"
-	TypeBobbinGrade   = "BobbinGrade"
-	TypeCarton        = "Carton"
-	TypeDefectCode    = "DefectCode"
-	TypeDoffing       = "Doffing"
-	TypeEdge          = "Edge"
-	TypeGrade         = "Grade"
-	TypeLot           = "Lot"
-	TypeModule        = "Module"
-	TypePallet        = "Pallet"
-	TypeProductConfig = "ProductConfig"
-	TypeSpinningLine  = "SpinningLine"
-	TypeUser          = "User"
+	TypeAlarm          = "Alarm"
+	TypeAuditLog       = "AuditLog"
+	TypeBarrel         = "Barrel"
+	TypeBobbin         = "Bobbin"
+	TypeBobbinGrade    = "BobbinGrade"
+	TypeCarton         = "Carton"
+	TypeDefectCode     = "DefectCode"
+	TypeDoffing        = "Doffing"
+	TypeEdge           = "Edge"
+	TypeEdgeRelease    = "EdgeRelease"
+	TypeEdgeUpdateTask = "EdgeUpdateTask"
+	TypeGrade          = "Grade"
+	TypeLot            = "Lot"
+	TypeModule         = "Module"
+	TypePallet         = "Pallet"
+	TypeProductConfig  = "ProductConfig"
+	TypeSpinningLine   = "SpinningLine"
+	TypeUser           = "User"
 )
 
 // AlarmMutation represents an operation that mutates the Alarm nodes in the graph.
@@ -11623,6 +11627,1691 @@ func (m *EdgeMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown Edge edge %s", name)
+}
+
+// EdgeReleaseMutation represents an operation that mutates the EdgeRelease nodes in the graph.
+type EdgeReleaseMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *uuid.UUID
+	version       *string
+	file_name     *string
+	size          *int64
+	addsize       *int64
+	sha256        *string
+	notes         *string
+	created_by    *string
+	created_at    *time.Time
+	clearedFields map[string]struct{}
+	tasks         map[uuid.UUID]struct{}
+	removedtasks  map[uuid.UUID]struct{}
+	clearedtasks  bool
+	done          bool
+	oldValue      func(context.Context) (*EdgeRelease, error)
+	predicates    []predicate.EdgeRelease
+}
+
+var _ ent.Mutation = (*EdgeReleaseMutation)(nil)
+
+// edgereleaseOption allows management of the mutation configuration using functional options.
+type edgereleaseOption func(*EdgeReleaseMutation)
+
+// newEdgeReleaseMutation creates new mutation for the EdgeRelease entity.
+func newEdgeReleaseMutation(c config, op Op, opts ...edgereleaseOption) *EdgeReleaseMutation {
+	m := &EdgeReleaseMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeEdgeRelease,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withEdgeReleaseID sets the ID field of the mutation.
+func withEdgeReleaseID(id uuid.UUID) edgereleaseOption {
+	return func(m *EdgeReleaseMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *EdgeRelease
+		)
+		m.oldValue = func(ctx context.Context) (*EdgeRelease, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().EdgeRelease.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withEdgeRelease sets the old EdgeRelease of the mutation.
+func withEdgeRelease(node *EdgeRelease) edgereleaseOption {
+	return func(m *EdgeReleaseMutation) {
+		m.oldValue = func(context.Context) (*EdgeRelease, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m EdgeReleaseMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m EdgeReleaseMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of EdgeRelease entities.
+func (m *EdgeReleaseMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *EdgeReleaseMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *EdgeReleaseMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().EdgeRelease.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetVersion sets the "version" field.
+func (m *EdgeReleaseMutation) SetVersion(s string) {
+	m.version = &s
+}
+
+// Version returns the value of the "version" field in the mutation.
+func (m *EdgeReleaseMutation) Version() (r string, exists bool) {
+	v := m.version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldVersion returns the old "version" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldVersion(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldVersion: %w", err)
+	}
+	return oldValue.Version, nil
+}
+
+// ResetVersion resets all changes to the "version" field.
+func (m *EdgeReleaseMutation) ResetVersion() {
+	m.version = nil
+}
+
+// SetFileName sets the "file_name" field.
+func (m *EdgeReleaseMutation) SetFileName(s string) {
+	m.file_name = &s
+}
+
+// FileName returns the value of the "file_name" field in the mutation.
+func (m *EdgeReleaseMutation) FileName() (r string, exists bool) {
+	v := m.file_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFileName returns the old "file_name" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldFileName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFileName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFileName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFileName: %w", err)
+	}
+	return oldValue.FileName, nil
+}
+
+// ResetFileName resets all changes to the "file_name" field.
+func (m *EdgeReleaseMutation) ResetFileName() {
+	m.file_name = nil
+}
+
+// SetSize sets the "size" field.
+func (m *EdgeReleaseMutation) SetSize(i int64) {
+	m.size = &i
+	m.addsize = nil
+}
+
+// Size returns the value of the "size" field in the mutation.
+func (m *EdgeReleaseMutation) Size() (r int64, exists bool) {
+	v := m.size
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSize returns the old "size" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldSize(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSize is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSize requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSize: %w", err)
+	}
+	return oldValue.Size, nil
+}
+
+// AddSize adds i to the "size" field.
+func (m *EdgeReleaseMutation) AddSize(i int64) {
+	if m.addsize != nil {
+		*m.addsize += i
+	} else {
+		m.addsize = &i
+	}
+}
+
+// AddedSize returns the value that was added to the "size" field in this mutation.
+func (m *EdgeReleaseMutation) AddedSize() (r int64, exists bool) {
+	v := m.addsize
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSize resets all changes to the "size" field.
+func (m *EdgeReleaseMutation) ResetSize() {
+	m.size = nil
+	m.addsize = nil
+}
+
+// SetSha256 sets the "sha256" field.
+func (m *EdgeReleaseMutation) SetSha256(s string) {
+	m.sha256 = &s
+}
+
+// Sha256 returns the value of the "sha256" field in the mutation.
+func (m *EdgeReleaseMutation) Sha256() (r string, exists bool) {
+	v := m.sha256
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSha256 returns the old "sha256" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldSha256(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSha256 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSha256 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSha256: %w", err)
+	}
+	return oldValue.Sha256, nil
+}
+
+// ResetSha256 resets all changes to the "sha256" field.
+func (m *EdgeReleaseMutation) ResetSha256() {
+	m.sha256 = nil
+}
+
+// SetNotes sets the "notes" field.
+func (m *EdgeReleaseMutation) SetNotes(s string) {
+	m.notes = &s
+}
+
+// Notes returns the value of the "notes" field in the mutation.
+func (m *EdgeReleaseMutation) Notes() (r string, exists bool) {
+	v := m.notes
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNotes returns the old "notes" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldNotes(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNotes is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNotes requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNotes: %w", err)
+	}
+	return oldValue.Notes, nil
+}
+
+// ClearNotes clears the value of the "notes" field.
+func (m *EdgeReleaseMutation) ClearNotes() {
+	m.notes = nil
+	m.clearedFields[edgerelease.FieldNotes] = struct{}{}
+}
+
+// NotesCleared returns if the "notes" field was cleared in this mutation.
+func (m *EdgeReleaseMutation) NotesCleared() bool {
+	_, ok := m.clearedFields[edgerelease.FieldNotes]
+	return ok
+}
+
+// ResetNotes resets all changes to the "notes" field.
+func (m *EdgeReleaseMutation) ResetNotes() {
+	m.notes = nil
+	delete(m.clearedFields, edgerelease.FieldNotes)
+}
+
+// SetCreatedBy sets the "created_by" field.
+func (m *EdgeReleaseMutation) SetCreatedBy(s string) {
+	m.created_by = &s
+}
+
+// CreatedBy returns the value of the "created_by" field in the mutation.
+func (m *EdgeReleaseMutation) CreatedBy() (r string, exists bool) {
+	v := m.created_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedBy returns the old "created_by" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldCreatedBy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedBy: %w", err)
+	}
+	return oldValue.CreatedBy, nil
+}
+
+// ClearCreatedBy clears the value of the "created_by" field.
+func (m *EdgeReleaseMutation) ClearCreatedBy() {
+	m.created_by = nil
+	m.clearedFields[edgerelease.FieldCreatedBy] = struct{}{}
+}
+
+// CreatedByCleared returns if the "created_by" field was cleared in this mutation.
+func (m *EdgeReleaseMutation) CreatedByCleared() bool {
+	_, ok := m.clearedFields[edgerelease.FieldCreatedBy]
+	return ok
+}
+
+// ResetCreatedBy resets all changes to the "created_by" field.
+func (m *EdgeReleaseMutation) ResetCreatedBy() {
+	m.created_by = nil
+	delete(m.clearedFields, edgerelease.FieldCreatedBy)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *EdgeReleaseMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *EdgeReleaseMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the EdgeRelease entity.
+// If the EdgeRelease object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeReleaseMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *EdgeReleaseMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// AddTaskIDs adds the "tasks" edge to the EdgeUpdateTask entity by ids.
+func (m *EdgeReleaseMutation) AddTaskIDs(ids ...uuid.UUID) {
+	if m.tasks == nil {
+		m.tasks = make(map[uuid.UUID]struct{})
+	}
+	for i := range ids {
+		m.tasks[ids[i]] = struct{}{}
+	}
+}
+
+// ClearTasks clears the "tasks" edge to the EdgeUpdateTask entity.
+func (m *EdgeReleaseMutation) ClearTasks() {
+	m.clearedtasks = true
+}
+
+// TasksCleared reports if the "tasks" edge to the EdgeUpdateTask entity was cleared.
+func (m *EdgeReleaseMutation) TasksCleared() bool {
+	return m.clearedtasks
+}
+
+// RemoveTaskIDs removes the "tasks" edge to the EdgeUpdateTask entity by IDs.
+func (m *EdgeReleaseMutation) RemoveTaskIDs(ids ...uuid.UUID) {
+	if m.removedtasks == nil {
+		m.removedtasks = make(map[uuid.UUID]struct{})
+	}
+	for i := range ids {
+		delete(m.tasks, ids[i])
+		m.removedtasks[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedTasks returns the removed IDs of the "tasks" edge to the EdgeUpdateTask entity.
+func (m *EdgeReleaseMutation) RemovedTasksIDs() (ids []uuid.UUID) {
+	for id := range m.removedtasks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// TasksIDs returns the "tasks" edge IDs in the mutation.
+func (m *EdgeReleaseMutation) TasksIDs() (ids []uuid.UUID) {
+	for id := range m.tasks {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetTasks resets all changes to the "tasks" edge.
+func (m *EdgeReleaseMutation) ResetTasks() {
+	m.tasks = nil
+	m.clearedtasks = false
+	m.removedtasks = nil
+}
+
+// Where appends a list predicates to the EdgeReleaseMutation builder.
+func (m *EdgeReleaseMutation) Where(ps ...predicate.EdgeRelease) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the EdgeReleaseMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *EdgeReleaseMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.EdgeRelease, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *EdgeReleaseMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *EdgeReleaseMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (EdgeRelease).
+func (m *EdgeReleaseMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *EdgeReleaseMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.version != nil {
+		fields = append(fields, edgerelease.FieldVersion)
+	}
+	if m.file_name != nil {
+		fields = append(fields, edgerelease.FieldFileName)
+	}
+	if m.size != nil {
+		fields = append(fields, edgerelease.FieldSize)
+	}
+	if m.sha256 != nil {
+		fields = append(fields, edgerelease.FieldSha256)
+	}
+	if m.notes != nil {
+		fields = append(fields, edgerelease.FieldNotes)
+	}
+	if m.created_by != nil {
+		fields = append(fields, edgerelease.FieldCreatedBy)
+	}
+	if m.created_at != nil {
+		fields = append(fields, edgerelease.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *EdgeReleaseMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case edgerelease.FieldVersion:
+		return m.Version()
+	case edgerelease.FieldFileName:
+		return m.FileName()
+	case edgerelease.FieldSize:
+		return m.Size()
+	case edgerelease.FieldSha256:
+		return m.Sha256()
+	case edgerelease.FieldNotes:
+		return m.Notes()
+	case edgerelease.FieldCreatedBy:
+		return m.CreatedBy()
+	case edgerelease.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *EdgeReleaseMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case edgerelease.FieldVersion:
+		return m.OldVersion(ctx)
+	case edgerelease.FieldFileName:
+		return m.OldFileName(ctx)
+	case edgerelease.FieldSize:
+		return m.OldSize(ctx)
+	case edgerelease.FieldSha256:
+		return m.OldSha256(ctx)
+	case edgerelease.FieldNotes:
+		return m.OldNotes(ctx)
+	case edgerelease.FieldCreatedBy:
+		return m.OldCreatedBy(ctx)
+	case edgerelease.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown EdgeRelease field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeReleaseMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case edgerelease.FieldVersion:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetVersion(v)
+		return nil
+	case edgerelease.FieldFileName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFileName(v)
+		return nil
+	case edgerelease.FieldSize:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSize(v)
+		return nil
+	case edgerelease.FieldSha256:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSha256(v)
+		return nil
+	case edgerelease.FieldNotes:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNotes(v)
+		return nil
+	case edgerelease.FieldCreatedBy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedBy(v)
+		return nil
+	case edgerelease.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeRelease field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *EdgeReleaseMutation) AddedFields() []string {
+	var fields []string
+	if m.addsize != nil {
+		fields = append(fields, edgerelease.FieldSize)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *EdgeReleaseMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case edgerelease.FieldSize:
+		return m.AddedSize()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeReleaseMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case edgerelease.FieldSize:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSize(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeRelease numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *EdgeReleaseMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(edgerelease.FieldNotes) {
+		fields = append(fields, edgerelease.FieldNotes)
+	}
+	if m.FieldCleared(edgerelease.FieldCreatedBy) {
+		fields = append(fields, edgerelease.FieldCreatedBy)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *EdgeReleaseMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *EdgeReleaseMutation) ClearField(name string) error {
+	switch name {
+	case edgerelease.FieldNotes:
+		m.ClearNotes()
+		return nil
+	case edgerelease.FieldCreatedBy:
+		m.ClearCreatedBy()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeRelease nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *EdgeReleaseMutation) ResetField(name string) error {
+	switch name {
+	case edgerelease.FieldVersion:
+		m.ResetVersion()
+		return nil
+	case edgerelease.FieldFileName:
+		m.ResetFileName()
+		return nil
+	case edgerelease.FieldSize:
+		m.ResetSize()
+		return nil
+	case edgerelease.FieldSha256:
+		m.ResetSha256()
+		return nil
+	case edgerelease.FieldNotes:
+		m.ResetNotes()
+		return nil
+	case edgerelease.FieldCreatedBy:
+		m.ResetCreatedBy()
+		return nil
+	case edgerelease.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeRelease field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *EdgeReleaseMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.tasks != nil {
+		edges = append(edges, edgerelease.EdgeTasks)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *EdgeReleaseMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case edgerelease.EdgeTasks:
+		ids := make([]ent.Value, 0, len(m.tasks))
+		for id := range m.tasks {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *EdgeReleaseMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.removedtasks != nil {
+		edges = append(edges, edgerelease.EdgeTasks)
+	}
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *EdgeReleaseMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case edgerelease.EdgeTasks:
+		ids := make([]ent.Value, 0, len(m.removedtasks))
+		for id := range m.removedtasks {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *EdgeReleaseMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedtasks {
+		edges = append(edges, edgerelease.EdgeTasks)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *EdgeReleaseMutation) EdgeCleared(name string) bool {
+	switch name {
+	case edgerelease.EdgeTasks:
+		return m.clearedtasks
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *EdgeReleaseMutation) ClearEdge(name string) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown EdgeRelease unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *EdgeReleaseMutation) ResetEdge(name string) error {
+	switch name {
+	case edgerelease.EdgeTasks:
+		m.ResetTasks()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeRelease edge %s", name)
+}
+
+// EdgeUpdateTaskMutation represents an operation that mutates the EdgeUpdateTask nodes in the graph.
+type EdgeUpdateTaskMutation struct {
+	config
+	op             Op
+	typ            string
+	id             *uuid.UUID
+	edge_code      *string
+	target_version *string
+	status         *edgeupdatetask.Status
+	forced         *bool
+	message        *string
+	created_by     *string
+	created_at     *time.Time
+	updated_at     *time.Time
+	clearedFields  map[string]struct{}
+	release        *uuid.UUID
+	clearedrelease bool
+	done           bool
+	oldValue       func(context.Context) (*EdgeUpdateTask, error)
+	predicates     []predicate.EdgeUpdateTask
+}
+
+var _ ent.Mutation = (*EdgeUpdateTaskMutation)(nil)
+
+// edgeupdatetaskOption allows management of the mutation configuration using functional options.
+type edgeupdatetaskOption func(*EdgeUpdateTaskMutation)
+
+// newEdgeUpdateTaskMutation creates new mutation for the EdgeUpdateTask entity.
+func newEdgeUpdateTaskMutation(c config, op Op, opts ...edgeupdatetaskOption) *EdgeUpdateTaskMutation {
+	m := &EdgeUpdateTaskMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeEdgeUpdateTask,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withEdgeUpdateTaskID sets the ID field of the mutation.
+func withEdgeUpdateTaskID(id uuid.UUID) edgeupdatetaskOption {
+	return func(m *EdgeUpdateTaskMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *EdgeUpdateTask
+		)
+		m.oldValue = func(ctx context.Context) (*EdgeUpdateTask, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().EdgeUpdateTask.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withEdgeUpdateTask sets the old EdgeUpdateTask of the mutation.
+func withEdgeUpdateTask(node *EdgeUpdateTask) edgeupdatetaskOption {
+	return func(m *EdgeUpdateTaskMutation) {
+		m.oldValue = func(context.Context) (*EdgeUpdateTask, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m EdgeUpdateTaskMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m EdgeUpdateTaskMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of EdgeUpdateTask entities.
+func (m *EdgeUpdateTaskMutation) SetID(id uuid.UUID) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *EdgeUpdateTaskMutation) ID() (id uuid.UUID, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *EdgeUpdateTaskMutation) IDs(ctx context.Context) ([]uuid.UUID, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []uuid.UUID{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().EdgeUpdateTask.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetReleaseID sets the "release_id" field.
+func (m *EdgeUpdateTaskMutation) SetReleaseID(u uuid.UUID) {
+	m.release = &u
+}
+
+// ReleaseID returns the value of the "release_id" field in the mutation.
+func (m *EdgeUpdateTaskMutation) ReleaseID() (r uuid.UUID, exists bool) {
+	v := m.release
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReleaseID returns the old "release_id" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldReleaseID(ctx context.Context) (v uuid.UUID, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReleaseID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReleaseID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReleaseID: %w", err)
+	}
+	return oldValue.ReleaseID, nil
+}
+
+// ResetReleaseID resets all changes to the "release_id" field.
+func (m *EdgeUpdateTaskMutation) ResetReleaseID() {
+	m.release = nil
+}
+
+// SetEdgeCode sets the "edge_code" field.
+func (m *EdgeUpdateTaskMutation) SetEdgeCode(s string) {
+	m.edge_code = &s
+}
+
+// EdgeCode returns the value of the "edge_code" field in the mutation.
+func (m *EdgeUpdateTaskMutation) EdgeCode() (r string, exists bool) {
+	v := m.edge_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEdgeCode returns the old "edge_code" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldEdgeCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEdgeCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEdgeCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEdgeCode: %w", err)
+	}
+	return oldValue.EdgeCode, nil
+}
+
+// ResetEdgeCode resets all changes to the "edge_code" field.
+func (m *EdgeUpdateTaskMutation) ResetEdgeCode() {
+	m.edge_code = nil
+}
+
+// SetTargetVersion sets the "target_version" field.
+func (m *EdgeUpdateTaskMutation) SetTargetVersion(s string) {
+	m.target_version = &s
+}
+
+// TargetVersion returns the value of the "target_version" field in the mutation.
+func (m *EdgeUpdateTaskMutation) TargetVersion() (r string, exists bool) {
+	v := m.target_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTargetVersion returns the old "target_version" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldTargetVersion(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTargetVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTargetVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTargetVersion: %w", err)
+	}
+	return oldValue.TargetVersion, nil
+}
+
+// ResetTargetVersion resets all changes to the "target_version" field.
+func (m *EdgeUpdateTaskMutation) ResetTargetVersion() {
+	m.target_version = nil
+}
+
+// SetStatus sets the "status" field.
+func (m *EdgeUpdateTaskMutation) SetStatus(e edgeupdatetask.Status) {
+	m.status = &e
+}
+
+// Status returns the value of the "status" field in the mutation.
+func (m *EdgeUpdateTaskMutation) Status() (r edgeupdatetask.Status, exists bool) {
+	v := m.status
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStatus returns the old "status" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldStatus(ctx context.Context) (v edgeupdatetask.Status, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStatus is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStatus requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStatus: %w", err)
+	}
+	return oldValue.Status, nil
+}
+
+// ResetStatus resets all changes to the "status" field.
+func (m *EdgeUpdateTaskMutation) ResetStatus() {
+	m.status = nil
+}
+
+// SetForced sets the "forced" field.
+func (m *EdgeUpdateTaskMutation) SetForced(b bool) {
+	m.forced = &b
+}
+
+// Forced returns the value of the "forced" field in the mutation.
+func (m *EdgeUpdateTaskMutation) Forced() (r bool, exists bool) {
+	v := m.forced
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldForced returns the old "forced" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldForced(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldForced is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldForced requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldForced: %w", err)
+	}
+	return oldValue.Forced, nil
+}
+
+// ResetForced resets all changes to the "forced" field.
+func (m *EdgeUpdateTaskMutation) ResetForced() {
+	m.forced = nil
+}
+
+// SetMessage sets the "message" field.
+func (m *EdgeUpdateTaskMutation) SetMessage(s string) {
+	m.message = &s
+}
+
+// Message returns the value of the "message" field in the mutation.
+func (m *EdgeUpdateTaskMutation) Message() (r string, exists bool) {
+	v := m.message
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMessage returns the old "message" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldMessage(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMessage is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMessage requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMessage: %w", err)
+	}
+	return oldValue.Message, nil
+}
+
+// ClearMessage clears the value of the "message" field.
+func (m *EdgeUpdateTaskMutation) ClearMessage() {
+	m.message = nil
+	m.clearedFields[edgeupdatetask.FieldMessage] = struct{}{}
+}
+
+// MessageCleared returns if the "message" field was cleared in this mutation.
+func (m *EdgeUpdateTaskMutation) MessageCleared() bool {
+	_, ok := m.clearedFields[edgeupdatetask.FieldMessage]
+	return ok
+}
+
+// ResetMessage resets all changes to the "message" field.
+func (m *EdgeUpdateTaskMutation) ResetMessage() {
+	m.message = nil
+	delete(m.clearedFields, edgeupdatetask.FieldMessage)
+}
+
+// SetCreatedBy sets the "created_by" field.
+func (m *EdgeUpdateTaskMutation) SetCreatedBy(s string) {
+	m.created_by = &s
+}
+
+// CreatedBy returns the value of the "created_by" field in the mutation.
+func (m *EdgeUpdateTaskMutation) CreatedBy() (r string, exists bool) {
+	v := m.created_by
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedBy returns the old "created_by" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldCreatedBy(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedBy is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedBy requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedBy: %w", err)
+	}
+	return oldValue.CreatedBy, nil
+}
+
+// ClearCreatedBy clears the value of the "created_by" field.
+func (m *EdgeUpdateTaskMutation) ClearCreatedBy() {
+	m.created_by = nil
+	m.clearedFields[edgeupdatetask.FieldCreatedBy] = struct{}{}
+}
+
+// CreatedByCleared returns if the "created_by" field was cleared in this mutation.
+func (m *EdgeUpdateTaskMutation) CreatedByCleared() bool {
+	_, ok := m.clearedFields[edgeupdatetask.FieldCreatedBy]
+	return ok
+}
+
+// ResetCreatedBy resets all changes to the "created_by" field.
+func (m *EdgeUpdateTaskMutation) ResetCreatedBy() {
+	m.created_by = nil
+	delete(m.clearedFields, edgeupdatetask.FieldCreatedBy)
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *EdgeUpdateTaskMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *EdgeUpdateTaskMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *EdgeUpdateTaskMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// SetUpdatedAt sets the "updated_at" field.
+func (m *EdgeUpdateTaskMutation) SetUpdatedAt(t time.Time) {
+	m.updated_at = &t
+}
+
+// UpdatedAt returns the value of the "updated_at" field in the mutation.
+func (m *EdgeUpdateTaskMutation) UpdatedAt() (r time.Time, exists bool) {
+	v := m.updated_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpdatedAt returns the old "updated_at" field's value of the EdgeUpdateTask entity.
+// If the EdgeUpdateTask object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *EdgeUpdateTaskMutation) OldUpdatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpdatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpdatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpdatedAt: %w", err)
+	}
+	return oldValue.UpdatedAt, nil
+}
+
+// ResetUpdatedAt resets all changes to the "updated_at" field.
+func (m *EdgeUpdateTaskMutation) ResetUpdatedAt() {
+	m.updated_at = nil
+}
+
+// ClearRelease clears the "release" edge to the EdgeRelease entity.
+func (m *EdgeUpdateTaskMutation) ClearRelease() {
+	m.clearedrelease = true
+	m.clearedFields[edgeupdatetask.FieldReleaseID] = struct{}{}
+}
+
+// ReleaseCleared reports if the "release" edge to the EdgeRelease entity was cleared.
+func (m *EdgeUpdateTaskMutation) ReleaseCleared() bool {
+	return m.clearedrelease
+}
+
+// ReleaseIDs returns the "release" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ReleaseID instead. It exists only for internal usage by the builders.
+func (m *EdgeUpdateTaskMutation) ReleaseIDs() (ids []uuid.UUID) {
+	if id := m.release; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetRelease resets all changes to the "release" edge.
+func (m *EdgeUpdateTaskMutation) ResetRelease() {
+	m.release = nil
+	m.clearedrelease = false
+}
+
+// Where appends a list predicates to the EdgeUpdateTaskMutation builder.
+func (m *EdgeUpdateTaskMutation) Where(ps ...predicate.EdgeUpdateTask) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the EdgeUpdateTaskMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *EdgeUpdateTaskMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.EdgeUpdateTask, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *EdgeUpdateTaskMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *EdgeUpdateTaskMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (EdgeUpdateTask).
+func (m *EdgeUpdateTaskMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *EdgeUpdateTaskMutation) Fields() []string {
+	fields := make([]string, 0, 9)
+	if m.release != nil {
+		fields = append(fields, edgeupdatetask.FieldReleaseID)
+	}
+	if m.edge_code != nil {
+		fields = append(fields, edgeupdatetask.FieldEdgeCode)
+	}
+	if m.target_version != nil {
+		fields = append(fields, edgeupdatetask.FieldTargetVersion)
+	}
+	if m.status != nil {
+		fields = append(fields, edgeupdatetask.FieldStatus)
+	}
+	if m.forced != nil {
+		fields = append(fields, edgeupdatetask.FieldForced)
+	}
+	if m.message != nil {
+		fields = append(fields, edgeupdatetask.FieldMessage)
+	}
+	if m.created_by != nil {
+		fields = append(fields, edgeupdatetask.FieldCreatedBy)
+	}
+	if m.created_at != nil {
+		fields = append(fields, edgeupdatetask.FieldCreatedAt)
+	}
+	if m.updated_at != nil {
+		fields = append(fields, edgeupdatetask.FieldUpdatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *EdgeUpdateTaskMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case edgeupdatetask.FieldReleaseID:
+		return m.ReleaseID()
+	case edgeupdatetask.FieldEdgeCode:
+		return m.EdgeCode()
+	case edgeupdatetask.FieldTargetVersion:
+		return m.TargetVersion()
+	case edgeupdatetask.FieldStatus:
+		return m.Status()
+	case edgeupdatetask.FieldForced:
+		return m.Forced()
+	case edgeupdatetask.FieldMessage:
+		return m.Message()
+	case edgeupdatetask.FieldCreatedBy:
+		return m.CreatedBy()
+	case edgeupdatetask.FieldCreatedAt:
+		return m.CreatedAt()
+	case edgeupdatetask.FieldUpdatedAt:
+		return m.UpdatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *EdgeUpdateTaskMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case edgeupdatetask.FieldReleaseID:
+		return m.OldReleaseID(ctx)
+	case edgeupdatetask.FieldEdgeCode:
+		return m.OldEdgeCode(ctx)
+	case edgeupdatetask.FieldTargetVersion:
+		return m.OldTargetVersion(ctx)
+	case edgeupdatetask.FieldStatus:
+		return m.OldStatus(ctx)
+	case edgeupdatetask.FieldForced:
+		return m.OldForced(ctx)
+	case edgeupdatetask.FieldMessage:
+		return m.OldMessage(ctx)
+	case edgeupdatetask.FieldCreatedBy:
+		return m.OldCreatedBy(ctx)
+	case edgeupdatetask.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	case edgeupdatetask.FieldUpdatedAt:
+		return m.OldUpdatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown EdgeUpdateTask field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeUpdateTaskMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case edgeupdatetask.FieldReleaseID:
+		v, ok := value.(uuid.UUID)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReleaseID(v)
+		return nil
+	case edgeupdatetask.FieldEdgeCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEdgeCode(v)
+		return nil
+	case edgeupdatetask.FieldTargetVersion:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTargetVersion(v)
+		return nil
+	case edgeupdatetask.FieldStatus:
+		v, ok := value.(edgeupdatetask.Status)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStatus(v)
+		return nil
+	case edgeupdatetask.FieldForced:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetForced(v)
+		return nil
+	case edgeupdatetask.FieldMessage:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMessage(v)
+		return nil
+	case edgeupdatetask.FieldCreatedBy:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedBy(v)
+		return nil
+	case edgeupdatetask.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	case edgeupdatetask.FieldUpdatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpdatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *EdgeUpdateTaskMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *EdgeUpdateTaskMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *EdgeUpdateTaskMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *EdgeUpdateTaskMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(edgeupdatetask.FieldMessage) {
+		fields = append(fields, edgeupdatetask.FieldMessage)
+	}
+	if m.FieldCleared(edgeupdatetask.FieldCreatedBy) {
+		fields = append(fields, edgeupdatetask.FieldCreatedBy)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *EdgeUpdateTaskMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *EdgeUpdateTaskMutation) ClearField(name string) error {
+	switch name {
+	case edgeupdatetask.FieldMessage:
+		m.ClearMessage()
+		return nil
+	case edgeupdatetask.FieldCreatedBy:
+		m.ClearCreatedBy()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *EdgeUpdateTaskMutation) ResetField(name string) error {
+	switch name {
+	case edgeupdatetask.FieldReleaseID:
+		m.ResetReleaseID()
+		return nil
+	case edgeupdatetask.FieldEdgeCode:
+		m.ResetEdgeCode()
+		return nil
+	case edgeupdatetask.FieldTargetVersion:
+		m.ResetTargetVersion()
+		return nil
+	case edgeupdatetask.FieldStatus:
+		m.ResetStatus()
+		return nil
+	case edgeupdatetask.FieldForced:
+		m.ResetForced()
+		return nil
+	case edgeupdatetask.FieldMessage:
+		m.ResetMessage()
+		return nil
+	case edgeupdatetask.FieldCreatedBy:
+		m.ResetCreatedBy()
+		return nil
+	case edgeupdatetask.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	case edgeupdatetask.FieldUpdatedAt:
+		m.ResetUpdatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *EdgeUpdateTaskMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.release != nil {
+		edges = append(edges, edgeupdatetask.EdgeRelease)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *EdgeUpdateTaskMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case edgeupdatetask.EdgeRelease:
+		if id := m.release; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *EdgeUpdateTaskMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *EdgeUpdateTaskMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *EdgeUpdateTaskMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedrelease {
+		edges = append(edges, edgeupdatetask.EdgeRelease)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *EdgeUpdateTaskMutation) EdgeCleared(name string) bool {
+	switch name {
+	case edgeupdatetask.EdgeRelease:
+		return m.clearedrelease
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *EdgeUpdateTaskMutation) ClearEdge(name string) error {
+	switch name {
+	case edgeupdatetask.EdgeRelease:
+		m.ClearRelease()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *EdgeUpdateTaskMutation) ResetEdge(name string) error {
+	switch name {
+	case edgeupdatetask.EdgeRelease:
+		m.ResetRelease()
+		return nil
+	}
+	return fmt.Errorf("unknown EdgeUpdateTask edge %s", name)
 }
 
 // GradeMutation represents an operation that mutates the Grade nodes in the graph.

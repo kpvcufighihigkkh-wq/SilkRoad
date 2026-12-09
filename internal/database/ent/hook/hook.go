@@ -117,6 +117,30 @@ func (f EdgeFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error)
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeMutation", m)
 }
 
+// The EdgeReleaseFunc type is an adapter to allow the use of ordinary
+// function as EdgeRelease mutator.
+type EdgeReleaseFunc func(context.Context, *ent.EdgeReleaseMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeReleaseFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeReleaseMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeReleaseMutation", m)
+}
+
+// The EdgeUpdateTaskFunc type is an adapter to allow the use of ordinary
+// function as EdgeUpdateTask mutator.
+type EdgeUpdateTaskFunc func(context.Context, *ent.EdgeUpdateTaskMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f EdgeUpdateTaskFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.EdgeUpdateTaskMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.EdgeUpdateTaskMutation", m)
+}
+
 // The GradeFunc type is an adapter to allow the use of ordinary
 // function as Grade mutator.
 type GradeFunc func(context.Context, *ent.GradeMutation) (ent.Value, error)

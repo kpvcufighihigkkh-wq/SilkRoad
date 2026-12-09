@@ -51,6 +51,8 @@ var auditRouteActions = map[string]auditAction{
 	"PUT /v1/users/:id/password":       {Action: "user.password_change", ResourceType: "user"},
 	"POST /v1/edges":                   {Action: "edge.create", ResourceType: "edge"},
 	"POST /v1/edges/:code/token":       {Action: "edge.token_issue", ResourceType: "edge"},
+	"POST /v1/ota/releases":            {Action: "ota.release_upload", ResourceType: "ota"},
+	"POST /v1/ota/releases/:id/tasks":  {Action: "ota.task_create", ResourceType: "ota"},
 }
 
 // lookupAuditRoute 查询写路由对应的审计动作。GET 等非写方法一律不命中。

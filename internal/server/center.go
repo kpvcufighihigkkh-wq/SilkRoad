@@ -34,6 +34,8 @@ type CenterServer struct {
 	userService   *service.UserService
 	edgeService   *service.EdgeService
 	auditService  *service.AuditService
+	// otaService 版本包与下发任务（ADR-22）。
+	otaService *service.OTAService
 	// hub 是 WebSocket 实时推送中心（ADR-13）。
 	hub *realtime.Hub
 }
@@ -102,6 +104,7 @@ type centerOptions struct {
 	trustedProxies string
 	edgeTokenTTL   time.Duration
 	uiDir          string
+	otaDir         string
 }
 
 // WithTrustedProxies 注入可信代理列表（逗号分隔的 CIDR/IP）。
@@ -117,6 +120,12 @@ func WithEdgeTokenTTL(ttl time.Duration) CenterOption {
 // WithUIDir 注入前端产物目录。
 func WithUIDir(dir string) CenterOption {
 	return func(o *centerOptions) { o.uiDir = dir }
+}
+
+// WithOTADir 注入版本包存储根目录（ADR-22 / CTR-090）。
+// 空值时使用工作目录下的 ota：版本包必须落在固定位置，重启后还能查到。
+func WithOTADir(dir string) CenterOption {
+	return func(o *centerOptions) { o.otaDir = dir }
 }
 
 // NewCenterServer 创建中心端服务器
@@ -223,6 +232,14 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 	// 操作审计：写操作与登录的留痕。挂载见 registerRoutes。
 	auditService := service.NewAuditService(client)
 
+	// 边端更新包（ADR-22）：文件落 OTA_DIR，任务状态由边端上报。
+	otaDir := o.otaDir
+	if otaDir == "" {
+		otaDir = "ota"
+	}
+	otaService := service.NewOTAService(client, otaDir)
+	otaService.SetPublisher(hub.Broadcast)
+
 	s := &CenterServer{
 		router:        router,
 		client:        client,
@@ -232,6 +249,7 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 		userService:   userService,
 		edgeService:   edgeService,
 		auditService:  auditService,
+		otaService:    otaService,
 		hub:           hub,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
@@ -482,6 +500,19 @@ func (s *CenterServer) registerRoutes() {
 		{
 			auditLogs.GET("", auditLogHandler.ListAuditLogs)
 		}
+
+		// 边端更新包（仅管理员，ADR-22 / CTR-080 ~ CTR-083）。
+		//
+		// 上传与下发都是影响全场的动作：版本包写错目录会导致边端升级失败，
+		// 下发目标选错会让未测试的版本进车间。因此只对 admin 开放。
+		otaHandler := centerv1.NewOTAHandler(s.otaService)
+		ota := authorized.Group("/ota", requireRole("admin"))
+		{
+			ota.POST("/releases", otaHandler.UploadRelease)
+			ota.GET("/releases", otaHandler.ListReleases)
+			ota.POST("/releases/:id/tasks", otaHandler.CreateTasks)
+			ota.GET("/tasks", otaHandler.ListTasks)
+		}
 	}
 
 	// 边端数据同步路由（需要Edge Token）
@@ -490,6 +521,13 @@ func (s *CenterServer) registerRoutes() {
 	{
 		edge.POST("/:code/upload", s.handleEdgeUpload)
 		edge.GET("/:code/base-data", s.handleBaseDataPull)
+
+		// 边端更新（ADR-22 / CTR-085 ~ CTR-087）。
+		// 与上传共用设备鉴权：版本包是程序本体，不能让任意能访问端口的
+		// 机器拉取；任务状态也只能由目标边端自己上报。
+		edge.GET("/:code/ota/check", s.handleOTACheck)
+		edge.GET("/:code/ota/download/:version", s.handleOTADownload)
+		edge.POST("/:code/ota/tasks/:task/status", s.handleOTAStatus)
 	}
 }
 

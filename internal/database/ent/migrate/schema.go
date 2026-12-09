@@ -528,6 +528,74 @@ var (
 			},
 		},
 	}
+	// EdgeReleasesColumns holds the columns for the "edge_releases" table.
+	EdgeReleasesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "version", Type: field.TypeString, Unique: true, Size: 50},
+		{Name: "file_name", Type: field.TypeString, Size: 255},
+		{Name: "size", Type: field.TypeInt64},
+		{Name: "sha256", Type: field.TypeString, Size: 64},
+		{Name: "notes", Type: field.TypeString, Nullable: true, Size: 500},
+		{Name: "created_by", Type: field.TypeString, Nullable: true, Size: 50},
+		{Name: "created_at", Type: field.TypeTime},
+	}
+	// EdgeReleasesTable holds the schema information for the "edge_releases" table.
+	EdgeReleasesTable = &schema.Table{
+		Name:       "edge_releases",
+		Columns:    EdgeReleasesColumns,
+		PrimaryKey: []*schema.Column{EdgeReleasesColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgerelease_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeReleasesColumns[7]},
+			},
+		},
+	}
+	// EdgeUpdateTasksColumns holds the columns for the "edge_update_tasks" table.
+	EdgeUpdateTasksColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeUUID},
+		{Name: "edge_code", Type: field.TypeString, Size: 50},
+		{Name: "target_version", Type: field.TypeString, Size: 50},
+		{Name: "status", Type: field.TypeEnum, Enums: []string{"pending", "downloading", "downloaded", "installing", "installed", "failed", "cancelled"}, Default: "pending"},
+		{Name: "forced", Type: field.TypeBool, Default: false},
+		{Name: "message", Type: field.TypeString, Nullable: true, Size: 500},
+		{Name: "created_by", Type: field.TypeString, Nullable: true, Size: 50},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+		{Name: "release_id", Type: field.TypeUUID},
+	}
+	// EdgeUpdateTasksTable holds the schema information for the "edge_update_tasks" table.
+	EdgeUpdateTasksTable = &schema.Table{
+		Name:       "edge_update_tasks",
+		Columns:    EdgeUpdateTasksColumns,
+		PrimaryKey: []*schema.Column{EdgeUpdateTasksColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "edge_update_tasks_edge_releases_tasks",
+				Columns:    []*schema.Column{EdgeUpdateTasksColumns[9]},
+				RefColumns: []*schema.Column{EdgeReleasesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "edgeupdatetask_edge_code_status",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeUpdateTasksColumns[1], EdgeUpdateTasksColumns[3]},
+			},
+			{
+				Name:    "edgeupdatetask_release_id",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeUpdateTasksColumns[9]},
+			},
+			{
+				Name:    "edgeupdatetask_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{EdgeUpdateTasksColumns[7]},
+			},
+		},
+	}
 	// GradesColumns holds the columns for the "grades" table.
 	GradesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeUUID},
@@ -920,6 +988,8 @@ var (
 		DefectCodesTable,
 		DoffingsTable,
 		EdgesTable,
+		EdgeReleasesTable,
+		EdgeUpdateTasksTable,
 		GradesTable,
 		LotsTable,
 		ModulesTable,
@@ -937,6 +1007,7 @@ func init() {
 	BobbinsTable.ForeignKeys[2].RefTable = LotsTable
 	BobbinsTable.ForeignKeys[3].RefTable = PalletsTable
 	DoffingsTable.ForeignKeys[0].RefTable = LotsTable
+	EdgeUpdateTasksTable.ForeignKeys[0].RefTable = EdgeReleasesTable
 	LotsTable.ForeignKeys[0].RefTable = EdgesTable
 	PalletsTable.ForeignKeys[0].RefTable = LotsTable
 	SpinningLinesTable.ForeignKeys[0].RefTable = EdgesTable
