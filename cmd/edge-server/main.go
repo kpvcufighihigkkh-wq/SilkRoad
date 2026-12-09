@@ -339,14 +339,52 @@ func run(ctx context.Context, cfg *config.Config) error {
 			return fmt.Errorf("PLC 规则加载失败: %w", err)
 		}
 
+		// 自动落纱动作队列（EDGE-014）。
+		//
+		// 规则求值在采集 goroutine 里，不能在里面做数据库写入；
+		// 有界队列 + 非阻塞投递保证采集不被落纱写库拖住。队列满说明
+		// 落纱请求持续堆积（一般是数据库卡了），丢弃是显式的并被记录。
+		doffingActions := make(chan plc.Action, 64)
+		go func() {
+			doffingSvc := service.NewDoffingService(client)
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case act := <-doffingActions:
+					if act.Action == nil || act.Action.Type != plc.ActionDoffing {
+						continue
+					}
+					d, err := doffingSvc.TriggerAutomaticDoffing(ctx,
+						act.Action.LineNumber, act.Action.LotNumber, act.Action.Position)
+					if err != nil {
+						log.Printf("⚠️  自动落纱失败 rule=%s line=%s pos=%d: %v",
+							act.Rule, act.Action.LineNumber, act.Action.Position, err)
+						continue
+					}
+					log.Printf("⚙️  自动落纱已创建 rule=%s doffing=%s line=%s pos=%d",
+						act.Rule, d.ID, act.Action.LineNumber, act.Action.Position)
+				}
+			}
+		}()
+
 		mgr, err := plc.NewManager(plcFile.Devices, plc.Options{
 			OnEvent: func(ev plc.Event) {
 				queue.Push(ev)
-				// 规则只依赖本次快照；动作先打到日志，
-				// 业务侧消费者接上后从队列统一处理，避免两条链路分叉。
+				// 规则只依赖本次快照；动作打到日志，带业务绑定的再投递到
+				// 自动落纱队列。条件解除（active=false）不触发动作。
 				for _, act := range engine.Evaluate(ev.Device, ev.Values) {
 					log.Printf("⚙️  PLC 规则触发 %s device=%s point=%s active=%v value=%v %s",
 						act.Rule, act.Device, act.Point, act.Active, act.Observed, act.Message)
+					if !act.Active || act.Action == nil {
+						continue
+					}
+					select {
+					case doffingActions <- act:
+					default:
+						log.Printf("⚠️  自动落纱队列已满，丢弃 rule=%s line=%s pos=%d",
+							act.Rule, act.Action.LineNumber, act.Action.Position)
+					}
 				}
 			},
 			OnConnect: func(device string, err error) {

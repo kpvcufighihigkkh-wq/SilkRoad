@@ -2,11 +2,14 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/doffing"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/lot"
+	"github.com/yourusername/igh-silkroad/internal/database/ent/spinningline"
 )
 
 // DoffingService 落纱操作服务
@@ -55,6 +58,60 @@ type DoffingResponse struct {
 	ConfirmedAt      time.Time `json:"confirmed_at,omitempty"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+// TriggerAutomaticDoffing 按 PLC 规则动作创建一条落纱记录（EDGE-014）。
+//
+// 与手工 CreateDoffing 的区别只在「怎么确定线体与批次」：
+// 线体按业务编码 line_number 解析（点表由现场维护，写编码比写 UUID 可靠）；
+// 批次优先用配置的 lot_number，为空时取该线最新 in_progress 批次。
+//
+// 不传操作员：自动触发没有人在场。落纱状态一律 pending，
+// 由后续确认流程补重量与锭号，和手工建单同一套状态机。
+func (s *DoffingService) TriggerAutomaticDoffing(ctx context.Context, lineNumber, lotNumber string, position int) (*DoffingResponse, error) {
+	lineNumber = strings.TrimSpace(lineNumber)
+	if lineNumber == "" {
+		return nil, &ServiceError{Code: 10001, Message: "自动落纱缺少线体编码"}
+	}
+	if position < 1 {
+		return nil, &ServiceError{Code: 10001, Message: "自动落纱的位号必须 >= 1"}
+	}
+
+	line, err := s.client.SpinningLine.Query().
+		Where(spinningline.LineNumberEQ(lineNumber)).
+		First(ctx)
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, &ServiceError{Code: 40001, Message: "线体不存在：" + lineNumber}
+		}
+		return nil, err
+	}
+
+	var lotRow *ent.Lot
+	if lotNumber = strings.TrimSpace(lotNumber); lotNumber != "" {
+		lotRow, err = s.client.Lot.Query().Where(lot.LotNumberEQ(lotNumber)).First(ctx)
+	} else {
+		// 未指定批次时取最新开工的批次：现场通常一个线体同时只有一个在产批次，
+		// 多批次并行时必须在规则里显式写 lot_number，不能靠猜测。
+		lotRow, err = s.client.Lot.Query().
+			Where(lot.StatusEQ(lot.StatusInProgress)).
+			Order(ent.Desc(lot.FieldCreatedAt)).
+			First(ctx)
+	}
+	if err != nil {
+		if ent.IsNotFound(err) {
+			return nil, &ServiceError{Code: 40001, Message: "没有可落纱的批次（未指定 lot_number 且无 in_progress 批次）"}
+		}
+		return nil, err
+	}
+
+	// 复用 CreateDoffing：锁定校验、状态初始值、时间戳全部走同一条路径，
+	// 自动与手动不会分叉出两套规则。
+	return s.CreateDoffing(ctx, &CreateDoffingRequest{
+		SpinningLineID:   line.ID.String(),
+		SpinningPosition: position,
+		LotID:            lotRow.ID.String(),
+	})
 }
 
 // CreateDoffing 创建落纱操作

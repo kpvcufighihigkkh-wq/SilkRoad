@@ -71,3 +71,20 @@ rules:
     point: status/Alarm
     op: truthy
     message: 仿真告警
+
+  # 自动落纱（EDGE-014）：落纱请求位成立时，按配置创建一条 pending 落纱。
+  #
+  # line_number 对应 spinning_lines.line_number（业务编码，不是 UUID）；
+  # lot_number 可省略，省略时取最新 in_progress 批次 —— 多批次并行时
+  # 必须显式写 lot_number，不能依赖"最新一个"的猜测。
+  # 条件解除（active=false）只记日志，不会撤销已创建的落纱。
+  - code: DOFF-01
+    device: winder-PLC01
+    point: status/DoffRequest
+    op: truthy
+    message: 落纱请求
+    action:
+      type: doffing
+      line_number: LINE-A
+      lot_number: FDY-2026-001   # 可省略
+      position: 1

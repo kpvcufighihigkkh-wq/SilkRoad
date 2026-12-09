@@ -77,12 +77,35 @@ func TestEngine_Validation(t *testing.T) {
 		{[]Rule{{Code: "a", Device: "d"}}, "point is required"},
 		{[]Rule{{Code: "a", Device: "d", Point: "p", Op: "like"}}, "unsupported op"},
 		{[]Rule{{Code: "a", Device: "d", Point: "p"}, {Code: "a", Device: "d", Point: "p"}}, "duplicated"},
+		{[]Rule{{Code: "a", Device: "d", Point: "p", Action: &RuleAction{Type: "unknown"}}}, "unsupported action"},
+		{[]Rule{{Code: "a", Device: "d", Point: "p", Action: &RuleAction{Type: "doffing", Position: 1}}}, "line_number"},
+		{[]Rule{{Code: "a", Device: "d", Point: "p", Action: &RuleAction{Type: "doffing", LineNumber: "L1"}}}, "position"},
 	}
 	for _, c := range cases {
 		_, err := NewEngine(c.rules)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Fatalf("want error %q, got %v", c.want, err)
 		}
+	}
+}
+
+// 动作绑定必须随判定结果一起带出，消费者才能据此执行（EDGE-014）。
+func TestEngine_CarriesActionBinding(t *testing.T) {
+	binding := &RuleAction{Type: ActionDoffing, LineNumber: "LINE-A", LotNumber: "LOT-1", Position: 2}
+	e, err := NewEngine([]Rule{{
+		Code: "DOFF-1", Device: "d", Point: "status/DoffRequest", Action: binding,
+	}})
+	if err != nil {
+		t.Fatalf("new engine: %v", err)
+	}
+
+	acts := e.Evaluate("d", map[string]any{"status/DoffRequest": true})
+	if len(acts) != 1 || acts[0].Action == nil {
+		t.Fatalf("want one action with binding, got %+v", acts)
+	}
+	if got := acts[0].Action; got.Type != ActionDoffing || got.LineNumber != "LINE-A" ||
+		got.LotNumber != "LOT-1" || got.Position != 2 {
+		t.Fatalf("binding = %+v", got)
 	}
 }
 
