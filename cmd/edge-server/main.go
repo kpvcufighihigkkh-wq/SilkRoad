@@ -27,6 +27,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/server"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
+	"github.com/yourusername/igh-silkroad/internal/telemetry"
 	"github.com/yourusername/igh-silkroad/internal/version"
 
 	"entgo.io/ent/dialect"
@@ -181,6 +182,24 @@ func run(ctx context.Context, cfg *config.Config) error {
 
 	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
 	log.Printf("🔧 配置来源: %s", cfg.Source)
+
+	// OpenTelemetry（NFR-036）：只认标准 OTEL_EXPORTER_OTLP_* 环境变量；
+	// 未配置时 Init 返回 no-op，不产生任何上报或后台协程。
+	otelShutdown, err := telemetry.Init(ctx, telemetry.Config{
+		ServiceName: "igh-edge",
+		Environment: cfg.Env,
+	})
+	if err != nil {
+		log.Printf("⚠️  OpenTelemetry 初始化失败，继续以无遥测模式运行: %v", err)
+	} else {
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancel()
+			if err := otelShutdown(shutdownCtx); err != nil {
+				log.Printf("⚠️  OpenTelemetry 关闭失败: %v", err)
+			}
+		}()
+	}
 
 	edgeID := cfg.EdgeID
 	dbPath := cfg.DatabasePath

@@ -16,6 +16,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/logging"
 	"github.com/yourusername/igh-silkroad/internal/server"
+	"github.com/yourusername/igh-silkroad/internal/telemetry"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -291,6 +292,24 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 否则现场会以为已接入目录服务，直到有人用域账号登录失败。
 	if cfg.LDAPURL != "" {
 		log.Println("⚠️  已配置 LDAP_URL，但 LDAP/AD 认证尚未实现（NFR-016 预留），登录仍使用本地账号")
+	}
+
+	// OpenTelemetry（NFR-036）：只认标准 OTEL_EXPORTER_OTLP_* 环境变量；
+	// 未配置时 Init 返回 no-op，不产生任何上报或后台协程。
+	otelShutdown, err := telemetry.Init(ctx, telemetry.Config{
+		ServiceName: "igh-center",
+		Environment: cfg.Env,
+	})
+	if err != nil {
+		log.Printf("⚠️  OpenTelemetry 初始化失败，继续以无遥测模式运行: %v", err)
+	} else {
+		defer func() {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+			defer cancel()
+			if err := otelShutdown(shutdownCtx); err != nil {
+				log.Printf("⚠️  OpenTelemetry 关闭失败: %v", err)
+			}
+		}()
 	}
 
 	// 连接数据库（含连接池与指数退避重试）。

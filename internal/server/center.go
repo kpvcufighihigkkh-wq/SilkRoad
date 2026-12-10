@@ -24,6 +24,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/center"
 	"github.com/yourusername/igh-silkroad/internal/sync/models"
+	"github.com/yourusername/igh-silkroad/internal/telemetry"
 )
 
 // CenterServer 中心端HTTP服务器
@@ -180,6 +181,8 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 
 	router.Use(gin.Logger())
 	router.Use(gin.Recovery())
+	// OpenTelemetry（NFR-036）：未配置 OTLP 端点时为 no-op，不产生上报。
+	router.Use(telemetry.GinMiddleware("igh-center"))
 
 	// CORS中间件
 	router.Use(func(c *gin.Context) {

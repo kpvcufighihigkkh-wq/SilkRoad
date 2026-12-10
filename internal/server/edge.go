@@ -26,6 +26,7 @@ import (
 	"github.com/yourusername/igh-silkroad/internal/edge/sorting"
 	"github.com/yourusername/igh-silkroad/internal/service"
 	"github.com/yourusername/igh-silkroad/internal/sync/edge"
+	"github.com/yourusername/igh-silkroad/internal/telemetry"
 )
 
 // EdgeServer 边端HTTP服务器
@@ -85,6 +86,8 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 	router := gin.New()
 	router.Use(gin.Logger())
 	router.Use(gin.Recovery())
+	// OpenTelemetry（NFR-036）：未配置 OTLP 端点时为 no-op，不产生上报。
+	router.Use(telemetry.GinMiddleware("igh-edge"))
 
 	// CORS中间件
 	router.Use(func(c *gin.Context) {
