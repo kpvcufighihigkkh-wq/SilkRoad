@@ -209,6 +209,11 @@ func Diff(prev, next *Config) []string {
 	add(prev.TLSCertFile != next.TLSCertFile, "TLS_CERT_FILE")
 	add(prev.TLSKeyFile != next.TLSKeyFile, "TLS_KEY_FILE")
 	add(!reflect.DeepEqual(prev.DeprecatedRoutes, next.DeprecatedRoutes), "DEPRECATED_ROUTES")
+	add(prev.LDAPURL != next.LDAPURL, "LDAP_URL")
+	add(prev.LDAPBaseDN != next.LDAPBaseDN, "LDAP_BASE_DN")
+	add(prev.LDAPBindDN != next.LDAPBindDN, "LDAP_BIND_DN")
+	add(prev.LDAPBindPassword != next.LDAPBindPassword, "LDAP_BIND_PASSWORD")
+	add(prev.LDAPUserFilter != next.LDAPUserFilter, "LDAP_USER_FILTER")
 	add(prev.LogFile != next.LogFile, "LOG_FILE")
 	return out
 }

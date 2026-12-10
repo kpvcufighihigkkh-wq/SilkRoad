@@ -38,6 +38,7 @@ func secretFields() []secretField {
 		{"CENTER_TOKEN", func(c *Config) string { return c.CenterToken }, func(c *Config, v string) { c.CenterToken = v }},
 		{"EDGE_ADMIN_PASSWORD", func(c *Config) string { return c.EdgeAdminPassword }, func(c *Config, v string) { c.EdgeAdminPassword = v }},
 		{"ALARM_WEBHOOK", func(c *Config) string { return c.AlarmWebhook }, func(c *Config, v string) { c.AlarmWebhook = v }},
+		{"LDAP_BIND_PASSWORD", func(c *Config) string { return c.LDAPBindPassword }, func(c *Config, v string) { c.LDAPBindPassword = v }},
 	}
 }
 

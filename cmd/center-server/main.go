@@ -287,6 +287,12 @@ func run(ctx context.Context, cfg *config.Config) error {
 	// 启动日志只打印来源（路径/环境变量），绝不打印密钥值。
 	log.Printf("🔧 配置来源: %s", cfg.Source)
 
+	// LDAP/AD 预留（NFR-016）：配置已填但不生效，必须在启动时说明，
+	// 否则现场会以为已接入目录服务，直到有人用域账号登录失败。
+	if cfg.LDAPURL != "" {
+		log.Println("⚠️  已配置 LDAP_URL，但 LDAP/AD 认证尚未实现（NFR-016 预留），登录仍使用本地账号")
+	}
+
 	// 连接数据库（含连接池与指数退避重试）。
 	// 连接失败即返回错误（由 main 转成非零退出码）；AUTO_MIGRATE 的 DDL
 	// 严格排在建连成功之后。

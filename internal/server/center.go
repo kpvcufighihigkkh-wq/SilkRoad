@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/api"
 	centerv1 "github.com/yourusername/igh-silkroad/api/center/v1"
 	"github.com/yourusername/igh-silkroad/api/middleware"
+	"github.com/yourusername/igh-silkroad/internal/auth"
 	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/realtime"
@@ -34,6 +35,9 @@ type CenterServer struct {
 	uploadHandler *center.UploadHandler
 	dataProvider  *center.BaseDataProvider
 	userService   *service.UserService
+	// authenticator 是中心端登录认证链（NFR-016）。当前只注册本地账号；
+	// 接入 LDAP/AD 时在这里注册新提供者，handler 不需要改。
+	authenticator *auth.Registry
 	edgeService   *service.EdgeService
 	auditService  *service.AuditService
 	// otaService 版本包与下发任务（ADR-22）。
@@ -256,6 +260,10 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 	// 用户服务（用于登录验证）
 	userService := service.NewUserService(client)
 
+	// 认证链（NFR-016）：目前只有本地账号。LDAP/AD 接入时在此追加提供者，
+	// 登录 handler 只依赖 Registry，不再直接调用 ValidateLogin。
+	authenticator := auth.NewRegistry(service.NewLocalProvider(userService))
+
 	// 边端设备服务：管理路由与上传鉴权共用同一实例
 	edgeService := service.NewEdgeService(client)
 
@@ -277,6 +285,7 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 		uploadHandler: uploadHandler,
 		dataProvider:  dataProvider,
 		userService:   userService,
+		authenticator: authenticator,
 		edgeService:   edgeService,
 		auditService:  auditService,
 		otaService:    otaService,
@@ -654,46 +663,43 @@ func (s *CenterServer) handleLogin(c *gin.Context) {
 		return
 	}
 
-	// 使用UserService验证登录
-	user, err := s.userService.ValidateLogin(c.Request.Context(), req.Username, req.Password)
+	// 走认证链（NFR-016）：当前只有本地账号，行为与直接调用 ValidateLogin 一致。
+	// 后续注册 LDAP/AD 提供者时，本 handler 无需改动。
+	identity, err := s.authenticator.Authenticate(c.Request.Context(), req.Username, req.Password)
 	if err != nil {
-		// 原因码只区分可行动的三类：凭证错误、账号停用、其余（库/内部）故障。
+		// 原因码只区分可行动的三类：凭证错误、账号停用、其余（目录/库/内部）故障。
 		// 用户名不存在与密码错误合并为 bad_credentials —— 分开记录等于把
 		// 「哪些用户名存在」写进审计表，反而扩大了账号枚举面。
 		reason := "db_error"
-		switch err {
-		case service.ErrUserNotFound, service.ErrInvalidPassword:
+		switch {
+		case errors.Is(err, auth.ErrInvalidCredentials):
 			reason = "bad_credentials"
-		case service.ErrUserInactive:
+		case errors.Is(err, auth.ErrAccountDisabled):
 			reason = "inactive"
 		}
 		s.recordLoginAudit(c, req.Username, "", "", reason, http.StatusUnauthorized)
 
-		if svcErr, ok := err.(*service.ServiceError); ok {
-			c.JSON(http.StatusUnauthorized, api.Error(svcErr.Code, svcErr.Message))
-			return
-		}
 		c.JSON(http.StatusUnauthorized, api.Error(api.CodeUnauthorized, "用户名或密码错误"))
 		return
 	}
 
 	// 生成JWT token
-	token, err := s.jwtAuth.GenerateToken(user.ID.String(), user.Username, []string{string(user.Role)})
+	token, err := s.jwtAuth.GenerateToken(identity.UserID, identity.Username, []string{identity.Role})
 	if err != nil {
-		s.recordLoginAudit(c, user.Username, "", "", "internal", http.StatusInternalServerError)
+		s.recordLoginAudit(c, identity.Username, "", "", "internal", http.StatusInternalServerError)
 		c.JSON(http.StatusInternalServerError, api.Error(api.CodeInternalError, "生成token失败"))
 		return
 	}
 
-	s.recordLoginAudit(c, user.Username, user.ID.String(), string(user.Role), "", http.StatusOK)
+	s.recordLoginAudit(c, identity.Username, identity.UserID, identity.Role, "", http.StatusOK)
 
 	c.JSON(http.StatusOK, api.Success(gin.H{
 		"token": token,
 		"user": gin.H{
-			"id":        user.ID.String(),
-			"username":  user.Username,
-			"full_name": user.FullName,
-			"role":      string(user.Role),
+			"id":        identity.UserID,
+			"username":  identity.Username,
+			"full_name": identity.DisplayName,
+			"role":      identity.Role,
 		},
 	}))
 }

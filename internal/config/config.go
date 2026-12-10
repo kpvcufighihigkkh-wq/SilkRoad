@@ -91,6 +91,11 @@ var knownEnvKeys = []string{
 	"TLS_CERT_FILE",
 	"TLS_KEY_FILE",
 	"DEPRECATED_ROUTES",
+	"LDAP_URL",
+	"LDAP_BASE_DN",
+	"LDAP_BIND_DN",
+	"LDAP_BIND_PASSWORD",
+	"LDAP_USER_FILTER",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -200,6 +205,17 @@ type Config struct {
 	// 命中清单的请求会带上 Deprecation / Sunset / Link 响应头；清单为空
 	// 时代码路径完全不变。解析失败在加载阶段即报错，不允许带病启动。
 	DeprecatedRoutes []DeprecatedRoute
+
+	// LDAP/AD 接入参数（NFR-016 预留）。
+	//
+	// 需求明确「预留接口，当前不实现」：这里只固定配置形状与校验，
+	// 登录仍只走本地账号。填写这些键不会改变认证行为，启动日志会告警，
+	// 避免现场误以为已经接入目录服务。
+	LDAPURL          string
+	LDAPBaseDN       string
+	LDAPBindDN       string
+	LDAPBindPassword string
+	LDAPUserFilter   string
 }
 
 // fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
@@ -233,6 +249,11 @@ type fileConfig struct {
 	TLSCertFile          string    `yaml:"TLS_CERT_FILE"`
 	TLSKeyFile           string    `yaml:"TLS_KEY_FILE"`
 	DeprecatedRoutes     routeList `yaml:"DEPRECATED_ROUTES"`
+	LDAPURL              string    `yaml:"LDAP_URL"`
+	LDAPBaseDN           string    `yaml:"LDAP_BASE_DN"`
+	LDAPBindDN           string    `yaml:"LDAP_BIND_DN"`
+	LDAPBindPassword     string    `yaml:"LDAP_BIND_PASSWORD"`
+	LDAPUserFilter       string    `yaml:"LDAP_USER_FILTER"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -489,6 +510,21 @@ func (c *Config) applyFile(f *fileConfig) error {
 		}
 		c.DeprecatedRoutes = routes
 	}
+	if f.LDAPURL != "" {
+		c.LDAPURL = f.LDAPURL
+	}
+	if f.LDAPBaseDN != "" {
+		c.LDAPBaseDN = f.LDAPBaseDN
+	}
+	if f.LDAPBindDN != "" {
+		c.LDAPBindDN = f.LDAPBindDN
+	}
+	if f.LDAPBindPassword != "" {
+		c.LDAPBindPassword = f.LDAPBindPassword
+	}
+	if f.LDAPUserFilter != "" {
+		c.LDAPUserFilter = f.LDAPUserFilter
+	}
 	return nil
 }
 
@@ -525,6 +561,11 @@ func (c *Config) applyEnv() (bool, error) {
 	setStr("OTA_ROLLBACK_HOOK", &c.OTARollbackHook)
 	setStr("TLS_CERT_FILE", &c.TLSCertFile)
 	setStr("TLS_KEY_FILE", &c.TLSKeyFile)
+	setStr("LDAP_URL", &c.LDAPURL)
+	setStr("LDAP_BASE_DN", &c.LDAPBaseDN)
+	setStr("LDAP_BIND_DN", &c.LDAPBindDN)
+	setStr("LDAP_BIND_PASSWORD", &c.LDAPBindPassword)
+	setStr("LDAP_USER_FILTER", &c.LDAPUserFilter)
 
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
@@ -653,6 +694,10 @@ func (c *Config) Validate() error {
 	if err := c.validateTLS(); err != nil {
 		return err
 	}
+	// LDAP/AD 预留（NFR-016）：只校验配置形状，不发起连接、不改变认证行为。
+	if err := c.validateLDAP(); err != nil {
+		return err
+	}
 	// 边端登录白名单与其它配置一样：写坏必须启动即失败，不能带病运行。
 	_, err := c.LoginAllowedPrefixes()
 	return err
@@ -670,6 +715,27 @@ func (c *Config) validateTLS() error {
 	}
 	if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
 		return fmt.Errorf("HTTPS 证书加载失败（TLS_CERT_FILE/TLS_KEY_FILE）: %w", err)
+	}
+	return nil
+}
+
+// validateLDAP 校验 LDAP/AD 预留配置的成对性（NFR-016）。
+//
+// 全部留空是默认状态。填了任一键却没有 URL / BASE_DN，说明配置只写了一半，
+// 启动即失败；这样接入真实实现后不会带着残缺参数连目录。
+func (c *Config) validateLDAP() error {
+	if c.LDAPURL == "" && c.LDAPBaseDN == "" && c.LDAPBindDN == "" &&
+		c.LDAPBindPassword == "" && c.LDAPUserFilter == "" {
+		return nil
+	}
+	if strings.TrimSpace(c.LDAPURL) == "" {
+		return errors.New("LDAP_URL 不能为空（已填写其它 LDAP 配置项）")
+	}
+	if !strings.HasPrefix(c.LDAPURL, "ldap://") && !strings.HasPrefix(c.LDAPURL, "ldaps://") {
+		return fmt.Errorf("LDAP_URL=%q 必须使用 ldap:// 或 ldaps://", c.LDAPURL)
+	}
+	if strings.TrimSpace(c.LDAPBaseDN) == "" {
+		return errors.New("LDAP_BASE_DN 不能为空（已填写其它 LDAP 配置项）")
 	}
 	return nil
 }
