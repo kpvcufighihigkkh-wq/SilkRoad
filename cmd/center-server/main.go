@@ -323,6 +323,7 @@ func run(ctx context.Context, cfg *config.Config) error {
 		server.WithUIDir(cfg.UIDir),
 		server.WithOTADir(cfg.OTADir),
 		server.WithTLS(cfg.TLSCertFile, cfg.TLSKeyFile),
+		server.WithDeprecatedRoutes(cfg.DeprecatedRoutes),
 	)
 
 	// 审计保留期清理：只在真实进程里显式启动。

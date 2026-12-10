@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/api"
 	edgev1 "github.com/yourusername/igh-silkroad/api/edge/v1"
 	"github.com/yourusername/igh-silkroad/api/middleware"
+	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/database/ent/user"
 	"github.com/yourusername/igh-silkroad/internal/edge/ota"
@@ -62,6 +63,10 @@ type EdgeServer struct {
 	// TLS 证书路径（NFR-015）；两者都非空时以 HTTPS 提供服务。
 	tlsCertFile string
 	tlsKeyFile  string
+
+	// deprecation 是废弃 API 标记索引（NFR-052）。
+	// 构造时为空表，main 通过 SetDeprecatedRoutes 注入配置。
+	deprecation *deprecationRegistry
 }
 
 // NewEdgeServer 创建边端服务器
@@ -92,6 +97,11 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 		}
 		c.Next()
 	})
+
+	// 废弃 API 标记（NFR-052）：清单由 main 在启动前注入，空清单零开销。
+	// 必须在注册路由之前挂载 —— Gin 的处理器链在注册时固定。
+	deprecation := newDeprecationRegistry(nil)
+	router.Use(deprecation.middleware())
 
 	// 健康检查
 	router.GET("/health", func(c *gin.Context) {
@@ -125,6 +135,7 @@ func NewEdgeServer(client *ent.Client, edgeID, centerURL, jwtSecret, centerToken
 		syncClient:           syncClient,
 		uploader:             uploader,
 		loginAllowedPrefixes: loginAllowedPrefixes,
+		deprecation:          deprecation,
 		server: &http.Server{
 			Addr:    fmt.Sprintf(":%d", port),
 			Handler: router,
@@ -196,6 +207,11 @@ func (s *EdgeServer) AttachOTA(checker *ota.Checker) {
 func (s *EdgeServer) SetTLS(certFile, keyFile string) {
 	s.tlsCertFile = certFile
 	s.tlsKeyFile = keyFile
+}
+
+// SetDeprecatedRoutes 注入废弃 API 清单（NFR-052）。必须在 Start 之前调用。
+func (s *EdgeServer) SetDeprecatedRoutes(routes []config.DeprecatedRoute) {
+	s.deprecation.set(routes)
 }
 
 // drainGuard 在更新排空期间拒绝新的写请求（EDGE-085）。

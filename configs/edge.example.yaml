@@ -89,3 +89,8 @@ OTA_ROLLBACK_HOOK: ""
 # 边端工位浏览器改用 https:// 访问；证书须由现场机器信任。
 TLS_CERT_FILE: ""
 TLS_KEY_FILE: ""
+
+# 废弃 API 标记（NFR-052）。格式与中心端相同：
+#   METHOD PATH [SUNSET] [SUCCESSOR]，多条用分号分隔（也可写成 YAML 序列）。
+# 例：DEPRECATED_ROUTES: "GET /v1/legacy 2027-06-01 /v1/lots"
+DEPRECATED_ROUTES: ""

@@ -208,6 +208,7 @@ func Diff(prev, next *Config) []string {
 	add(prev.OTARollbackHook != next.OTARollbackHook, "OTA_ROLLBACK_HOOK")
 	add(prev.TLSCertFile != next.TLSCertFile, "TLS_CERT_FILE")
 	add(prev.TLSKeyFile != next.TLSKeyFile, "TLS_KEY_FILE")
+	add(!reflect.DeepEqual(prev.DeprecatedRoutes, next.DeprecatedRoutes), "DEPRECATED_ROUTES")
 	add(prev.LogFile != next.LogFile, "LOG_FILE")
 	return out
 }

@@ -55,3 +55,11 @@ OTA_DIR: ""
 # 证书须由系统信任（生产使用企业 CA 或公网证书）。
 TLS_CERT_FILE: ""
 TLS_KEY_FILE: ""
+
+# 废弃 API 标记（NFR-052）。命中清单的请求会附加响应头，状态码与响应体不变：
+#   Deprecation: true
+#   Sunset: Tue, 01 Jun 2027 00:00:00 GMT
+#   Link: </v1/lots>; rel="successor-version"
+# 格式：METHOD PATH [SUNSET] [SUCCESSOR]，多条用分号分隔（也可写成 YAML 序列）。
+# 例：DEPRECATED_ROUTES: "GET /v1/legacy 2027-06-01 /v1/lots"
+DEPRECATED_ROUTES: ""

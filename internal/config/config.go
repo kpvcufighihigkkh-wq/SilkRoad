@@ -90,6 +90,7 @@ var knownEnvKeys = []string{
 	"OTA_ROLLBACK_HOOK",
 	"TLS_CERT_FILE",
 	"TLS_KEY_FILE",
+	"DEPRECATED_ROUTES",
 }
 
 // Config 是加载并校验完成后的强类型配置。
@@ -193,38 +194,45 @@ type Config struct {
 	// https:// 地址，证书须由系统信任（生产用企业 CA 或公网证书）。
 	TLSCertFile string
 	TLSKeyFile  string
+
+	// DeprecatedRoutes 是已公告废弃的 API 路由（NFR-052）。
+	//
+	// 命中清单的请求会带上 Deprecation / Sunset / Link 响应头；清单为空
+	// 时代码路径完全不变。解析失败在加载阶段即报错，不允许带病启动。
+	DeprecatedRoutes []DeprecatedRoute
 }
 
 // fileConfig 是 YAML 的原始映射。标量用指针，是为了区分「未写」与「写了零值」：
 // 显式 PORT: 0 必须报错，而不是被当成未配置而回退默认端口。
 type fileConfig struct {
-	Env                  string  `yaml:"ENV"`
-	Port                 *int    `yaml:"PORT"`
-	JWTSecret            string  `yaml:"JWT_SECRET"`
-	DatabaseURL          string  `yaml:"DATABASE_URL"`
-	DatabasePath         string  `yaml:"DATABASE_PATH"`
-	AutoMigrate          *bool   `yaml:"AUTO_MIGRATE"`
-	TrustedProxies       string  `yaml:"TRUSTED_PROXIES"`
-	EdgeTokenTTL         *string `yaml:"EDGE_TOKEN_TTL"`
-	UIDir                string  `yaml:"UI_DIR"`
-	EdgeID               string  `yaml:"EDGE_ID"`
-	CenterURL            string  `yaml:"CENTER_URL"`
-	CenterToken          string  `yaml:"CENTER_TOKEN"`
-	SyncInterval         *string `yaml:"SYNC_INTERVAL"`
-	EdgeAdminUsername    string  `yaml:"EDGE_ADMIN_USERNAME"`
-	EdgeAdminPassword    string  `yaml:"EDGE_ADMIN_PASSWORD"`
-	EdgeBootstrapDisable *bool   `yaml:"EDGE_BOOTSTRAP_DISABLE"`
-	EdgePLCFile          string  `yaml:"EDGE_PLC_FILE"`
-	EdgePrinterFile      string  `yaml:"EDGE_PRINTER_FILE"`
-	EdgeRetentionFile    string  `yaml:"EDGE_RETENTION_FILE"`
-	AlarmWebhook         string  `yaml:"ALARM_WEBHOOK"`
-	EdgeSortingFile      string  `yaml:"EDGE_SORTING_FILE"`
-	OTADir               string  `yaml:"OTA_DIR"`
-	OTAHook              string  `yaml:"OTA_HOOK"`
-	OTAPublicKey         string  `yaml:"OTA_PUBLIC_KEY"`
-	OTARollbackHook      string  `yaml:"OTA_ROLLBACK_HOOK"`
-	TLSCertFile          string  `yaml:"TLS_CERT_FILE"`
-	TLSKeyFile           string  `yaml:"TLS_KEY_FILE"`
+	Env                  string    `yaml:"ENV"`
+	Port                 *int      `yaml:"PORT"`
+	JWTSecret            string    `yaml:"JWT_SECRET"`
+	DatabaseURL          string    `yaml:"DATABASE_URL"`
+	DatabasePath         string    `yaml:"DATABASE_PATH"`
+	AutoMigrate          *bool     `yaml:"AUTO_MIGRATE"`
+	TrustedProxies       string    `yaml:"TRUSTED_PROXIES"`
+	EdgeTokenTTL         *string   `yaml:"EDGE_TOKEN_TTL"`
+	UIDir                string    `yaml:"UI_DIR"`
+	EdgeID               string    `yaml:"EDGE_ID"`
+	CenterURL            string    `yaml:"CENTER_URL"`
+	CenterToken          string    `yaml:"CENTER_TOKEN"`
+	SyncInterval         *string   `yaml:"SYNC_INTERVAL"`
+	EdgeAdminUsername    string    `yaml:"EDGE_ADMIN_USERNAME"`
+	EdgeAdminPassword    string    `yaml:"EDGE_ADMIN_PASSWORD"`
+	EdgeBootstrapDisable *bool     `yaml:"EDGE_BOOTSTRAP_DISABLE"`
+	EdgePLCFile          string    `yaml:"EDGE_PLC_FILE"`
+	EdgePrinterFile      string    `yaml:"EDGE_PRINTER_FILE"`
+	EdgeRetentionFile    string    `yaml:"EDGE_RETENTION_FILE"`
+	AlarmWebhook         string    `yaml:"ALARM_WEBHOOK"`
+	EdgeSortingFile      string    `yaml:"EDGE_SORTING_FILE"`
+	OTADir               string    `yaml:"OTA_DIR"`
+	OTAHook              string    `yaml:"OTA_HOOK"`
+	OTAPublicKey         string    `yaml:"OTA_PUBLIC_KEY"`
+	OTARollbackHook      string    `yaml:"OTA_ROLLBACK_HOOK"`
+	TLSCertFile          string    `yaml:"TLS_CERT_FILE"`
+	TLSKeyFile           string    `yaml:"TLS_KEY_FILE"`
+	DeprecatedRoutes     routeList `yaml:"DEPRECATED_ROUTES"`
 
 	// 列表项允许写成 YAML 序列，也允许写成逗号分隔字符串 —— 与
 	// TRUSTED_PROXIES 的现场写法保持一致，两种都有人用。
@@ -474,6 +482,13 @@ func (c *Config) applyFile(f *fileConfig) error {
 	if f.EdgeLoginAllowedCIDRs != nil {
 		c.EdgeLoginAllowedCIDRs = []string(f.EdgeLoginAllowedCIDRs)
 	}
+	if len(f.DeprecatedRoutes) > 0 {
+		routes, err := ParseDeprecatedRoutes([]string(f.DeprecatedRoutes))
+		if err != nil {
+			return err
+		}
+		c.DeprecatedRoutes = routes
+	}
 	return nil
 }
 
@@ -514,6 +529,14 @@ func (c *Config) applyEnv() (bool, error) {
 	// 逗号分隔字符串覆盖 YAML：环境变量优先的约定与其它键一致。
 	if v := os.Getenv("EDGE_LOGIN_ALLOWED_CIDRS"); v != "" {
 		c.EdgeLoginAllowedCIDRs = splitCIDRList(v)
+		applied = true
+	}
+	if v := os.Getenv("DEPRECATED_ROUTES"); v != "" {
+		routes, err := ParseDeprecatedRoutes([]string{v})
+		if err != nil {
+			return applied, err
+		}
+		c.DeprecatedRoutes = routes
 		applied = true
 	}
 

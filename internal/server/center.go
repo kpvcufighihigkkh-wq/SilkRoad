@@ -17,6 +17,7 @@ import (
 	"github.com/yourusername/igh-silkroad/api"
 	centerv1 "github.com/yourusername/igh-silkroad/api/center/v1"
 	"github.com/yourusername/igh-silkroad/api/middleware"
+	"github.com/yourusername/igh-silkroad/internal/config"
 	"github.com/yourusername/igh-silkroad/internal/database/ent"
 	"github.com/yourusername/igh-silkroad/internal/realtime"
 	"github.com/yourusername/igh-silkroad/internal/service"
@@ -114,6 +115,8 @@ type centerOptions struct {
 	otaDir         string
 	tlsCertFile    string
 	tlsKeyFile     string
+	// deprecatedRoutes 是已公告废弃的 API 路由（NFR-052），空表示没有。
+	deprecatedRoutes []config.DeprecatedRoute
 }
 
 // WithTrustedProxies 注入可信代理列表（逗号分隔的 CIDR/IP）。
@@ -143,6 +146,12 @@ func WithTLS(certFile, keyFile string) CenterOption {
 		o.tlsCertFile = certFile
 		o.tlsKeyFile = keyFile
 	}
+}
+
+// WithDeprecatedRoutes 注入废弃 API 清单（NFR-052）。
+// 空清单时中间件直接放行，与未启用该能力完全一致。
+func WithDeprecatedRoutes(routes []config.DeprecatedRoute) CenterOption {
+	return func(o *centerOptions) { o.deprecatedRoutes = routes }
 }
 
 // NewCenterServer 创建中心端服务器
@@ -179,6 +188,10 @@ func NewCenterServer(client *ent.Client, jwtSecret string, port int, opts ...Cen
 		}
 		c.Next()
 	})
+
+	// 废弃 API 标记（NFR-052）：只加响应头，不影响状态码与响应体。
+	// 必须在路由注册之前挂载 —— Gin 的处理器链在注册时固定。
+	router.Use(newDeprecationRegistry(o.deprecatedRoutes).middleware())
 
 	// 健康检查
 	//
