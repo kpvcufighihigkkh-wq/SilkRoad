@@ -5,6 +5,7 @@ import {
   Col,
   DatePicker,
   Empty,
+  Input,
   Progress,
   Row,
   Space,
@@ -19,6 +20,7 @@ import type { ColumnsType } from 'antd/es/table'
 import dayjs, { type Dayjs } from 'dayjs'
 import {
   fetchMachineOperator,
+  fetchPOYToDTY,
   fetchProductionOverview,
   fetchQualityDistribution,
   fetchSPC,
@@ -28,8 +30,10 @@ import {
   type GradeCount,
   type InspectorStat,
   type LotStatusStat,
+  type LotTraceSummary,
   type MachineOperator,
   type OperatorStat,
+  type POYToDTYTrace,
   type ProductTypeStat,
   type ProductionOverview,
   type QualityDistribution,
@@ -243,6 +247,44 @@ const inspectorColumns: ColumnsType<InspectorStat> = [
   },
 ]
 
+/** POY→DTY 追溯结果表（CTR-015）。 */
+const traceColumns: ColumnsType<LotTraceSummary> = [
+  { title: 'DTY 批次', dataIndex: 'lot_number' },
+  {
+    title: '状态',
+    dataIndex: 'status',
+    render: (v: string) => <Tag>{v}</Tag>,
+  },
+  {
+    title: '计划 / 实际',
+    align: 'right',
+    render: (_, r) => `${r.planned_quantity} / ${r.actual_quantity}`,
+  },
+  {
+    title: '丝锭数',
+    dataIndex: 'bobbin_count',
+    align: 'right',
+  },
+  {
+    title: '等级分布',
+    render: (_, r) =>
+      r.grade_counts.length > 0 ? (
+        r.grade_counts.map((g) => (
+          <Tag key={g.grade} color="blue">
+            {g.grade}×{g.count}
+          </Tag>
+        ))
+      ) : (
+        <Tag color="default">无质检</Tag>
+      ),
+  },
+  {
+    title: '开工时间',
+    dataIndex: 'start_time',
+    render: (v?: string) => (v ? dayjs(v).format('MM-DD HH:mm') : '-'),
+  },
+]
+
 /**
  * 轻量 SVG 控制图（CTR-012）。
  *
@@ -323,6 +365,9 @@ export default function ReportsPage() {
   const [machine, setMachine] = useState<MachineOperator | null>(null)
   const [production, setProduction] = useState<ProductionOverview | null>(null)
   const [spc, setSpc] = useState<SPC | null>(null)
+  const [traceNo, setTraceNo] = useState('')
+  const [trace, setTrace] = useState<POYToDTYTrace | null>(null)
+  const [traceLoading, setTraceLoading] = useState(false)
   const [loading, setLoading] = useState(false)
 
   const load = useCallback(async (r: [Dayjs, Dayjs]) => {
@@ -393,6 +438,24 @@ export default function ReportsPage() {
     const next: [Dayjs, Dayjs] = [dayjs().subtract(DEFAULT_DAYS, 'day'), dayjs()]
     setRange(next)
     void load(next)
+  }
+
+  // POY→DTY 追溯与统计区间无关：它按批次编号查单条链路（CTR-015）。
+  const loadTrace = async () => {
+    const number = traceNo.trim()
+    if (!number) {
+      message.warning('请输入 POY 批次编号')
+      return
+    }
+    setTraceLoading(true)
+    try {
+      setTrace(await fetchPOYToDTY(number))
+    } catch (err) {
+      setTrace(null)
+      message.error(err instanceof Error ? err.message : '追溯失败')
+    } finally {
+      setTraceLoading(false)
+    }
   }
 
   const qualified = quality?.qualified
@@ -541,6 +604,58 @@ export default function ReportsPage() {
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="区间内无已评分质检记录（综合得分 final_score）"
           />
+        )}
+      </Card>
+
+      <Card title="POY → DTY 追溯" size="small" loading={traceLoading}>
+        <Space wrap>
+          <Input
+            placeholder="POY 批次编号，例如 POY-2026-001"
+            value={traceNo}
+            onChange={(e) => setTraceNo(e.target.value)}
+            onPressEnter={() => void loadTrace()}
+            style={{ width: 280 }}
+            allowClear
+          />
+          <Button type="primary" onClick={() => void loadTrace()}>
+            追溯
+          </Button>
+        </Space>
+
+        {trace ? (
+          <>
+            <Row gutter={16} style={{ marginTop: 16 }}>
+              <Col xs={12} md={6}>
+                <Statistic title="POY 丝锭" value={trace.poy.bobbin_count} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic title="下游 DTY 批次" value={trace.total_dty_lots} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic title="DTY 丝锭合计" value={trace.total_dty_bobbins} />
+              </Col>
+              <Col xs={12} md={6}>
+                <Statistic
+                  title="POY 产品类型"
+                  value={trace.poy.product_type}
+                  valueStyle={{ fontSize: 20 }}
+                />
+              </Col>
+            </Row>
+            <Table<LotTraceSummary>
+              style={{ marginTop: 16 }}
+              rowKey="lot_number"
+              columns={traceColumns}
+              dataSource={trace.dty}
+              size="small"
+              pagination={false}
+              locale={{ emptyText: '该 POY 批次暂无下游 DTY 批次（或在投产时未填写 source_lot_number）' }}
+            />
+          </>
+        ) : (
+          <Typography.Text type="secondary" style={{ display: 'block', marginTop: 12 }}>
+            输入 POY 批次编号，查询其下游 DTY 批次与质量摘要。
+          </Typography.Text>
         )}
       </Card>
 

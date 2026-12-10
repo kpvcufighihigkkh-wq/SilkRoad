@@ -76,6 +76,11 @@ func OrderCode(v string) predicate.Lot {
 	return predicate.Lot(sql.FieldEQ(FieldOrderCode, v))
 }
 
+// SourceLotNumber applies equality check predicate on the "source_lot_number" field. It's identical to SourceLotNumberEQ.
+func SourceLotNumber(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldEQ(FieldSourceLotNumber, v))
+}
+
 // ProductSpec applies equality check predicate on the "product_spec" field. It's identical to ProductSpecEQ.
 func ProductSpec(v string) predicate.Lot {
 	return predicate.Lot(sql.FieldEQ(FieldProductSpec, v))
@@ -369,6 +374,81 @@ func OrderCodeEqualFold(v string) predicate.Lot {
 // OrderCodeContainsFold applies the ContainsFold predicate on the "order_code" field.
 func OrderCodeContainsFold(v string) predicate.Lot {
 	return predicate.Lot(sql.FieldContainsFold(FieldOrderCode, v))
+}
+
+// SourceLotNumberEQ applies the EQ predicate on the "source_lot_number" field.
+func SourceLotNumberEQ(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldEQ(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberNEQ applies the NEQ predicate on the "source_lot_number" field.
+func SourceLotNumberNEQ(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldNEQ(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberIn applies the In predicate on the "source_lot_number" field.
+func SourceLotNumberIn(vs ...string) predicate.Lot {
+	return predicate.Lot(sql.FieldIn(FieldSourceLotNumber, vs...))
+}
+
+// SourceLotNumberNotIn applies the NotIn predicate on the "source_lot_number" field.
+func SourceLotNumberNotIn(vs ...string) predicate.Lot {
+	return predicate.Lot(sql.FieldNotIn(FieldSourceLotNumber, vs...))
+}
+
+// SourceLotNumberGT applies the GT predicate on the "source_lot_number" field.
+func SourceLotNumberGT(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldGT(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberGTE applies the GTE predicate on the "source_lot_number" field.
+func SourceLotNumberGTE(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldGTE(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberLT applies the LT predicate on the "source_lot_number" field.
+func SourceLotNumberLT(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldLT(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberLTE applies the LTE predicate on the "source_lot_number" field.
+func SourceLotNumberLTE(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldLTE(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberContains applies the Contains predicate on the "source_lot_number" field.
+func SourceLotNumberContains(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldContains(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberHasPrefix applies the HasPrefix predicate on the "source_lot_number" field.
+func SourceLotNumberHasPrefix(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldHasPrefix(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberHasSuffix applies the HasSuffix predicate on the "source_lot_number" field.
+func SourceLotNumberHasSuffix(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldHasSuffix(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberIsNil applies the IsNil predicate on the "source_lot_number" field.
+func SourceLotNumberIsNil() predicate.Lot {
+	return predicate.Lot(sql.FieldIsNull(FieldSourceLotNumber))
+}
+
+// SourceLotNumberNotNil applies the NotNil predicate on the "source_lot_number" field.
+func SourceLotNumberNotNil() predicate.Lot {
+	return predicate.Lot(sql.FieldNotNull(FieldSourceLotNumber))
+}
+
+// SourceLotNumberEqualFold applies the EqualFold predicate on the "source_lot_number" field.
+func SourceLotNumberEqualFold(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldEqualFold(FieldSourceLotNumber, v))
+}
+
+// SourceLotNumberContainsFold applies the ContainsFold predicate on the "source_lot_number" field.
+func SourceLotNumberContainsFold(v string) predicate.Lot {
+	return predicate.Lot(sql.FieldContainsFold(FieldSourceLotNumber, v))
 }
 
 // ProductTypeEQ applies the EQ predicate on the "product_type" field.

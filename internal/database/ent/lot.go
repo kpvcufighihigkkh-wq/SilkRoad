@@ -27,6 +27,8 @@ type Lot struct {
 	PlcLotNumber string `json:"plc_lot_number,omitempty"`
 	// ERP订单编号（可选）
 	OrderCode string `json:"order_code,omitempty"`
+	// 上游 POY 批次编号（DTY 追溯）
+	SourceLotNumber string `json:"source_lot_number,omitempty"`
 	// 产品类型
 	ProductType lot.ProductType `json:"product_type,omitempty"`
 	// 产品规格
@@ -132,7 +134,7 @@ func (*Lot) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case lot.FieldPlannedQuantity, lot.FieldActualQuantity, lot.FieldSyncRetryCount:
 			values[i] = new(sql.NullInt64)
-		case lot.FieldLotNumber, lot.FieldPlcLotNumber, lot.FieldOrderCode, lot.FieldProductType, lot.FieldProductSpec, lot.FieldStatus, lot.FieldSyncStatus:
+		case lot.FieldLotNumber, lot.FieldPlcLotNumber, lot.FieldOrderCode, lot.FieldSourceLotNumber, lot.FieldProductType, lot.FieldProductSpec, lot.FieldStatus, lot.FieldSyncStatus:
 			values[i] = new(sql.NullString)
 		case lot.FieldStartTime, lot.FieldEndTime, lot.FieldSyncedAt, lot.FieldCreatedAt, lot.FieldUpdatedAt:
 			values[i] = new(sql.NullTime)
@@ -182,6 +184,12 @@ func (_m *Lot) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field order_code", values[i])
 			} else if value.Valid {
 				_m.OrderCode = value.String
+			}
+		case lot.FieldSourceLotNumber:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field source_lot_number", values[i])
+			} else if value.Valid {
+				_m.SourceLotNumber = value.String
 			}
 		case lot.FieldProductType:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -333,6 +341,9 @@ func (_m *Lot) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("order_code=")
 	builder.WriteString(_m.OrderCode)
+	builder.WriteString(", ")
+	builder.WriteString("source_lot_number=")
+	builder.WriteString(_m.SourceLotNumber)
 	builder.WriteString(", ")
 	builder.WriteString("product_type=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ProductType))

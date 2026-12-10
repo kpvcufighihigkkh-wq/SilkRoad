@@ -48,6 +48,17 @@ func (Lot) Fields() []ent.Field {
 			MaxLen(50).
 			Comment("ERP订单编号（可选）"),
 
+		// 上游 POY 批次编号（CTR-015）。
+		//
+		// DTY 批次记录其消耗的 POY 原丝批次，形成「原丝 → 成品」的追溯链。
+		// 用批次编号而不是外键：Edge 与 Center 的主键不保证一致，且现场
+		// 投料单上写的就是批次号；按编号关联不需要额外的跨端 ID 映射。
+		// 非 DTY 批次或未记录投料时为 NULL。
+		field.String("source_lot_number").
+			Optional().
+			MaxLen(50).
+			Comment("上游 POY 批次编号（DTY 追溯）"),
+
 		// 产品信息
 		field.Enum("product_type").
 			Values("FDY", "POY", "DTY").

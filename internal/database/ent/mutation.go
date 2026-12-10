@@ -14948,6 +14948,7 @@ type LotMutation struct {
 	lot_number          *string
 	plc_lot_number      *string
 	order_code          *string
+	source_lot_number   *string
 	product_type        *lot.ProductType
 	product_spec        *string
 	planned_quantity    *int
@@ -15269,6 +15270,55 @@ func (m *LotMutation) OrderCodeCleared() bool {
 func (m *LotMutation) ResetOrderCode() {
 	m.order_code = nil
 	delete(m.clearedFields, lot.FieldOrderCode)
+}
+
+// SetSourceLotNumber sets the "source_lot_number" field.
+func (m *LotMutation) SetSourceLotNumber(s string) {
+	m.source_lot_number = &s
+}
+
+// SourceLotNumber returns the value of the "source_lot_number" field in the mutation.
+func (m *LotMutation) SourceLotNumber() (r string, exists bool) {
+	v := m.source_lot_number
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSourceLotNumber returns the old "source_lot_number" field's value of the Lot entity.
+// If the Lot object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *LotMutation) OldSourceLotNumber(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSourceLotNumber is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSourceLotNumber requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSourceLotNumber: %w", err)
+	}
+	return oldValue.SourceLotNumber, nil
+}
+
+// ClearSourceLotNumber clears the value of the "source_lot_number" field.
+func (m *LotMutation) ClearSourceLotNumber() {
+	m.source_lot_number = nil
+	m.clearedFields[lot.FieldSourceLotNumber] = struct{}{}
+}
+
+// SourceLotNumberCleared returns if the "source_lot_number" field was cleared in this mutation.
+func (m *LotMutation) SourceLotNumberCleared() bool {
+	_, ok := m.clearedFields[lot.FieldSourceLotNumber]
+	return ok
+}
+
+// ResetSourceLotNumber resets all changes to the "source_lot_number" field.
+func (m *LotMutation) ResetSourceLotNumber() {
+	m.source_lot_number = nil
+	delete(m.clearedFields, lot.FieldSourceLotNumber)
 }
 
 // SetProductType sets the "product_type" field.
@@ -16128,7 +16178,7 @@ func (m *LotMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *LotMutation) Fields() []string {
-	fields := make([]string, 0, 17)
+	fields := make([]string, 0, 18)
 	if m.lot_number != nil {
 		fields = append(fields, lot.FieldLotNumber)
 	}
@@ -16140,6 +16190,9 @@ func (m *LotMutation) Fields() []string {
 	}
 	if m.order_code != nil {
 		fields = append(fields, lot.FieldOrderCode)
+	}
+	if m.source_lot_number != nil {
+		fields = append(fields, lot.FieldSourceLotNumber)
 	}
 	if m.product_type != nil {
 		fields = append(fields, lot.FieldProductType)
@@ -16196,6 +16249,8 @@ func (m *LotMutation) Field(name string) (ent.Value, bool) {
 		return m.PlcLotNumber()
 	case lot.FieldOrderCode:
 		return m.OrderCode()
+	case lot.FieldSourceLotNumber:
+		return m.SourceLotNumber()
 	case lot.FieldProductType:
 		return m.ProductType()
 	case lot.FieldProductSpec:
@@ -16239,6 +16294,8 @@ func (m *LotMutation) OldField(ctx context.Context, name string) (ent.Value, err
 		return m.OldPlcLotNumber(ctx)
 	case lot.FieldOrderCode:
 		return m.OldOrderCode(ctx)
+	case lot.FieldSourceLotNumber:
+		return m.OldSourceLotNumber(ctx)
 	case lot.FieldProductType:
 		return m.OldProductType(ctx)
 	case lot.FieldProductSpec:
@@ -16301,6 +16358,13 @@ func (m *LotMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetOrderCode(v)
+		return nil
+	case lot.FieldSourceLotNumber:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSourceLotNumber(v)
 		return nil
 	case lot.FieldProductType:
 		v, ok := value.(lot.ProductType)
@@ -16471,6 +16535,9 @@ func (m *LotMutation) ClearedFields() []string {
 	if m.FieldCleared(lot.FieldOrderCode) {
 		fields = append(fields, lot.FieldOrderCode)
 	}
+	if m.FieldCleared(lot.FieldSourceLotNumber) {
+		fields = append(fields, lot.FieldSourceLotNumber)
+	}
 	if m.FieldCleared(lot.FieldProductSpec) {
 		fields = append(fields, lot.FieldProductSpec)
 	}
@@ -16506,6 +16573,9 @@ func (m *LotMutation) ClearField(name string) error {
 	case lot.FieldOrderCode:
 		m.ClearOrderCode()
 		return nil
+	case lot.FieldSourceLotNumber:
+		m.ClearSourceLotNumber()
+		return nil
 	case lot.FieldProductSpec:
 		m.ClearProductSpec()
 		return nil
@@ -16537,6 +16607,9 @@ func (m *LotMutation) ResetField(name string) error {
 		return nil
 	case lot.FieldOrderCode:
 		m.ResetOrderCode()
+		return nil
+	case lot.FieldSourceLotNumber:
+		m.ResetSourceLotNumber()
 		return nil
 	case lot.FieldProductType:
 		m.ResetProductType()

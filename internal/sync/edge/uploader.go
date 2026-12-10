@@ -999,6 +999,9 @@ func lotToEntry(r *ent.Lot) models.UploadEntry {
 	if r.ProductSpec != "" {
 		data["product_spec"] = r.ProductSpec
 	}
+	if r.SourceLotNumber != "" {
+		data["source_lot_number"] = r.SourceLotNumber
+	}
 	if !r.StartTime.IsZero() {
 		data["start_time"] = r.StartTime
 	}

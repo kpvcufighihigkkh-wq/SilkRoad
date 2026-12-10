@@ -492,6 +492,8 @@ func (s *CenterServer) registerRoutes() {
 			reports.GET("/production-overview", reportHandler.ProductionOverview)
 			// 质量趋势（SPC，CTR-012）。
 			reports.GET("/spc", reportHandler.SPC)
+			// POY → DTY 追溯（CTR-015）。
+			reports.GET("/poy-to-dty", reportHandler.POYToDTY)
 		}
 
 		// 告警历史（CTR-062，全部已登录角色，只读）。

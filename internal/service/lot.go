@@ -24,11 +24,13 @@ func NewLotService(client *ent.Client) *LotService {
 
 // LotResponse 批次响应
 type LotResponse struct {
-	ID              string  `json:"id"`
-	LotNumber       string  `json:"lot_number"`
-	EdgeID          string  `json:"edge_id,omitempty"`
-	PLCLotNumber    string  `json:"plc_lot_number,omitempty"`
-	OrderCode       string  `json:"order_code,omitempty"`
+	ID           string `json:"id"`
+	LotNumber    string `json:"lot_number"`
+	EdgeID       string `json:"edge_id,omitempty"`
+	PLCLotNumber string `json:"plc_lot_number,omitempty"`
+	OrderCode    string `json:"order_code,omitempty"`
+	// SourceLotNumber 是 DTY 批次消耗的 POY 原丝批次（CTR-015）。
+	SourceLotNumber string  `json:"source_lot_number,omitempty"`
 	ProductType     string  `json:"product_type"`
 	ProductSpec     string  `json:"product_spec,omitempty"`
 	Status          string  `json:"status"`
@@ -38,17 +40,19 @@ type LotResponse struct {
 	StartTime       *string `json:"start_time,omitempty"`
 	EndTime         *string `json:"end_time,omitempty"`
 	// IsLocked 为 true 时，该批次禁止新增落纱、码垛、装箱（EDGE-034）。
-	IsLocked        bool    `json:"is_locked"`
-	CreatedAt       string  `json:"created_at"`
-	UpdatedAt       string  `json:"updated_at"`
+	IsLocked  bool   `json:"is_locked"`
+	CreatedAt string `json:"created_at"`
+	UpdatedAt string `json:"updated_at"`
 }
 
 // CreateLotRequest 创建批次请求（Edge 侧）。
 type CreateLotRequest struct {
-	LotNumber       string `json:"lot_number" binding:"required,max=50"`
-	ProductType     string `json:"product_type" binding:"required"`
-	ProductSpec     string `json:"product_spec"`
-	OrderCode       string `json:"order_code"`
+	LotNumber   string `json:"lot_number" binding:"required,max=50"`
+	ProductType string `json:"product_type" binding:"required"`
+	ProductSpec string `json:"product_spec"`
+	OrderCode   string `json:"order_code"`
+	// SourceLotNumber 仅 DTY 批次使用：记录投入的 POY 原丝批次（CTR-015）。
+	SourceLotNumber string `json:"source_lot_number" binding:"max=50"`
 	PlannedQuantity int    `json:"planned_quantity" binding:"required,min=1"`
 }
 
@@ -92,6 +96,14 @@ func (s *LotService) CreateLot(ctx context.Context, req *CreateLotRequest) (*Lot
 	}
 	if req.OrderCode != "" {
 		builder.SetOrderCode(req.OrderCode)
+	}
+	if req.SourceLotNumber != "" {
+		// 只有 DTY 有上游 POY；其它类型填写视为录入错误，直接拒绝，
+		// 避免追溯链里出现「POY 批次消耗 POY 批次」这类脏数据。
+		if productType != lot.ProductTypeDTY {
+			return nil, &ServiceError{Code: 10001, Message: "只有 DTY 批次可以填写 source_lot_number"}
+		}
+		builder.SetSourceLotNumber(req.SourceLotNumber)
 	}
 
 	row, err := builder.Save(ctx)
@@ -201,7 +213,7 @@ func (s *LotService) IsLocked(ctx context.Context, lotID uuid.UUID) (bool, error
 	}
 	return row.IsLocked, nil
 }
-//
+
 // 筛选参数全部可选，空串表示不过滤。keyword 模糊匹配 lot_number。
 func (s *LotService) ListLots(
 	ctx context.Context,
@@ -269,6 +281,7 @@ func (s *LotService) toLotResponse(l *ent.Lot) *LotResponse {
 		LotNumber:       l.LotNumber,
 		PLCLotNumber:    l.PlcLotNumber,
 		OrderCode:       l.OrderCode,
+		SourceLotNumber: l.SourceLotNumber,
 		ProductType:     string(l.ProductType),
 		ProductSpec:     l.ProductSpec,
 		Status:          string(l.Status),

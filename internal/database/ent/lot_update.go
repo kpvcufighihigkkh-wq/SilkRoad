@@ -108,6 +108,26 @@ func (_u *LotUpdate) ClearOrderCode() *LotUpdate {
 	return _u
 }
 
+// SetSourceLotNumber sets the "source_lot_number" field.
+func (_u *LotUpdate) SetSourceLotNumber(v string) *LotUpdate {
+	_u.mutation.SetSourceLotNumber(v)
+	return _u
+}
+
+// SetNillableSourceLotNumber sets the "source_lot_number" field if the given value is not nil.
+func (_u *LotUpdate) SetNillableSourceLotNumber(v *string) *LotUpdate {
+	if v != nil {
+		_u.SetSourceLotNumber(*v)
+	}
+	return _u
+}
+
+// ClearSourceLotNumber clears the value of the "source_lot_number" field.
+func (_u *LotUpdate) ClearSourceLotNumber() *LotUpdate {
+	_u.mutation.ClearSourceLotNumber()
+	return _u
+}
+
 // SetProductType sets the "product_type" field.
 func (_u *LotUpdate) SetProductType(v lot.ProductType) *LotUpdate {
 	_u.mutation.SetProductType(v)
@@ -526,6 +546,11 @@ func (_u *LotUpdate) check() error {
 			return &ValidationError{Name: "order_code", err: fmt.Errorf(`ent: validator failed for field "Lot.order_code": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.SourceLotNumber(); ok {
+		if err := lot.SourceLotNumberValidator(v); err != nil {
+			return &ValidationError{Name: "source_lot_number", err: fmt.Errorf(`ent: validator failed for field "Lot.source_lot_number": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ProductType(); ok {
 		if err := lot.ProductTypeValidator(v); err != nil {
 			return &ValidationError{Name: "product_type", err: fmt.Errorf(`ent: validator failed for field "Lot.product_type": %w`, err)}
@@ -590,6 +615,12 @@ func (_u *LotUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if _u.mutation.OrderCodeCleared() {
 		_spec.ClearField(lot.FieldOrderCode, field.TypeString)
+	}
+	if value, ok := _u.mutation.SourceLotNumber(); ok {
+		_spec.SetField(lot.FieldSourceLotNumber, field.TypeString, value)
+	}
+	if _u.mutation.SourceLotNumberCleared() {
+		_spec.ClearField(lot.FieldSourceLotNumber, field.TypeString)
 	}
 	if value, ok := _u.mutation.ProductType(); ok {
 		_spec.SetField(lot.FieldProductType, field.TypeEnum, value)
@@ -948,6 +979,26 @@ func (_u *LotUpdateOne) SetNillableOrderCode(v *string) *LotUpdateOne {
 // ClearOrderCode clears the value of the "order_code" field.
 func (_u *LotUpdateOne) ClearOrderCode() *LotUpdateOne {
 	_u.mutation.ClearOrderCode()
+	return _u
+}
+
+// SetSourceLotNumber sets the "source_lot_number" field.
+func (_u *LotUpdateOne) SetSourceLotNumber(v string) *LotUpdateOne {
+	_u.mutation.SetSourceLotNumber(v)
+	return _u
+}
+
+// SetNillableSourceLotNumber sets the "source_lot_number" field if the given value is not nil.
+func (_u *LotUpdateOne) SetNillableSourceLotNumber(v *string) *LotUpdateOne {
+	if v != nil {
+		_u.SetSourceLotNumber(*v)
+	}
+	return _u
+}
+
+// ClearSourceLotNumber clears the value of the "source_lot_number" field.
+func (_u *LotUpdateOne) ClearSourceLotNumber() *LotUpdateOne {
+	_u.mutation.ClearSourceLotNumber()
 	return _u
 }
 
@@ -1382,6 +1433,11 @@ func (_u *LotUpdateOne) check() error {
 			return &ValidationError{Name: "order_code", err: fmt.Errorf(`ent: validator failed for field "Lot.order_code": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.SourceLotNumber(); ok {
+		if err := lot.SourceLotNumberValidator(v); err != nil {
+			return &ValidationError{Name: "source_lot_number", err: fmt.Errorf(`ent: validator failed for field "Lot.source_lot_number": %w`, err)}
+		}
+	}
 	if v, ok := _u.mutation.ProductType(); ok {
 		if err := lot.ProductTypeValidator(v); err != nil {
 			return &ValidationError{Name: "product_type", err: fmt.Errorf(`ent: validator failed for field "Lot.product_type": %w`, err)}
@@ -1463,6 +1519,12 @@ func (_u *LotUpdateOne) sqlSave(ctx context.Context) (_node *Lot, err error) {
 	}
 	if _u.mutation.OrderCodeCleared() {
 		_spec.ClearField(lot.FieldOrderCode, field.TypeString)
+	}
+	if value, ok := _u.mutation.SourceLotNumber(); ok {
+		_spec.SetField(lot.FieldSourceLotNumber, field.TypeString, value)
+	}
+	if _u.mutation.SourceLotNumberCleared() {
+		_spec.ClearField(lot.FieldSourceLotNumber, field.TypeString)
 	}
 	if value, ok := _u.mutation.ProductType(); ok {
 		_spec.SetField(lot.FieldProductType, field.TypeEnum, value)

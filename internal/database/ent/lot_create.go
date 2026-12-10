@@ -74,6 +74,20 @@ func (_c *LotCreate) SetNillableOrderCode(v *string) *LotCreate {
 	return _c
 }
 
+// SetSourceLotNumber sets the "source_lot_number" field.
+func (_c *LotCreate) SetSourceLotNumber(v string) *LotCreate {
+	_c.mutation.SetSourceLotNumber(v)
+	return _c
+}
+
+// SetNillableSourceLotNumber sets the "source_lot_number" field if the given value is not nil.
+func (_c *LotCreate) SetNillableSourceLotNumber(v *string) *LotCreate {
+	if v != nil {
+		_c.SetSourceLotNumber(*v)
+	}
+	return _c
+}
+
 // SetProductType sets the "product_type" field.
 func (_c *LotCreate) SetProductType(v lot.ProductType) *LotCreate {
 	_c.mutation.SetProductType(v)
@@ -408,6 +422,11 @@ func (_c *LotCreate) check() error {
 			return &ValidationError{Name: "order_code", err: fmt.Errorf(`ent: validator failed for field "Lot.order_code": %w`, err)}
 		}
 	}
+	if v, ok := _c.mutation.SourceLotNumber(); ok {
+		if err := lot.SourceLotNumberValidator(v); err != nil {
+			return &ValidationError{Name: "source_lot_number", err: fmt.Errorf(`ent: validator failed for field "Lot.source_lot_number": %w`, err)}
+		}
+	}
 	if _, ok := _c.mutation.ProductType(); !ok {
 		return &ValidationError{Name: "product_type", err: errors.New(`ent: missing required field "Lot.product_type"`)}
 	}
@@ -516,6 +535,10 @@ func (_c *LotCreate) createSpec() (*Lot, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.OrderCode(); ok {
 		_spec.SetField(lot.FieldOrderCode, field.TypeString, value)
 		_node.OrderCode = value
+	}
+	if value, ok := _c.mutation.SourceLotNumber(); ok {
+		_spec.SetField(lot.FieldSourceLotNumber, field.TypeString, value)
+		_node.SourceLotNumber = value
 	}
 	if value, ok := _c.mutation.ProductType(); ok {
 		_spec.SetField(lot.FieldProductType, field.TypeEnum, value)

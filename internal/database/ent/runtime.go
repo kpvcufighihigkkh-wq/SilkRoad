@@ -868,36 +868,40 @@ func init() {
 	lotDescOrderCode := lotFields[4].Descriptor()
 	// lot.OrderCodeValidator is a validator for the "order_code" field. It is called by the builders before save.
 	lot.OrderCodeValidator = lotDescOrderCode.Validators[0].(func(string) error)
+	// lotDescSourceLotNumber is the schema descriptor for source_lot_number field.
+	lotDescSourceLotNumber := lotFields[5].Descriptor()
+	// lot.SourceLotNumberValidator is a validator for the "source_lot_number" field. It is called by the builders before save.
+	lot.SourceLotNumberValidator = lotDescSourceLotNumber.Validators[0].(func(string) error)
 	// lotDescProductSpec is the schema descriptor for product_spec field.
-	lotDescProductSpec := lotFields[6].Descriptor()
+	lotDescProductSpec := lotFields[7].Descriptor()
 	// lot.ProductSpecValidator is a validator for the "product_spec" field. It is called by the builders before save.
 	lot.ProductSpecValidator = lotDescProductSpec.Validators[0].(func(string) error)
 	// lotDescPlannedQuantity is the schema descriptor for planned_quantity field.
-	lotDescPlannedQuantity := lotFields[7].Descriptor()
+	lotDescPlannedQuantity := lotFields[8].Descriptor()
 	// lot.PlannedQuantityValidator is a validator for the "planned_quantity" field. It is called by the builders before save.
 	lot.PlannedQuantityValidator = lotDescPlannedQuantity.Validators[0].(func(int) error)
 	// lotDescActualQuantity is the schema descriptor for actual_quantity field.
-	lotDescActualQuantity := lotFields[8].Descriptor()
+	lotDescActualQuantity := lotFields[9].Descriptor()
 	// lot.DefaultActualQuantity holds the default value on creation for the actual_quantity field.
 	lot.DefaultActualQuantity = lotDescActualQuantity.Default.(int)
 	// lot.ActualQuantityValidator is a validator for the "actual_quantity" field. It is called by the builders before save.
 	lot.ActualQuantityValidator = lotDescActualQuantity.Validators[0].(func(int) error)
 	// lotDescIsLocked is the schema descriptor for is_locked field.
-	lotDescIsLocked := lotFields[12].Descriptor()
+	lotDescIsLocked := lotFields[13].Descriptor()
 	// lot.DefaultIsLocked holds the default value on creation for the is_locked field.
 	lot.DefaultIsLocked = lotDescIsLocked.Default.(bool)
 	// lotDescSyncRetryCount is the schema descriptor for sync_retry_count field.
-	lotDescSyncRetryCount := lotFields[15].Descriptor()
+	lotDescSyncRetryCount := lotFields[16].Descriptor()
 	// lot.DefaultSyncRetryCount holds the default value on creation for the sync_retry_count field.
 	lot.DefaultSyncRetryCount = lotDescSyncRetryCount.Default.(int)
 	// lot.SyncRetryCountValidator is a validator for the "sync_retry_count" field. It is called by the builders before save.
 	lot.SyncRetryCountValidator = lotDescSyncRetryCount.Validators[0].(func(int) error)
 	// lotDescCreatedAt is the schema descriptor for created_at field.
-	lotDescCreatedAt := lotFields[16].Descriptor()
+	lotDescCreatedAt := lotFields[17].Descriptor()
 	// lot.DefaultCreatedAt holds the default value on creation for the created_at field.
 	lot.DefaultCreatedAt = lotDescCreatedAt.Default.(func() time.Time)
 	// lotDescUpdatedAt is the schema descriptor for updated_at field.
-	lotDescUpdatedAt := lotFields[17].Descriptor()
+	lotDescUpdatedAt := lotFields[18].Descriptor()
 	// lot.DefaultUpdatedAt holds the default value on creation for the updated_at field.
 	lot.DefaultUpdatedAt = lotDescUpdatedAt.Default.(func() time.Time)
 	// lot.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.

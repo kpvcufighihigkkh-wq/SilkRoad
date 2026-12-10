@@ -206,10 +206,10 @@ func (h *UploadHandler) HandleUpload(ctx context.Context, req *models.UploadRequ
 	// 有数据真正落地才推送：空批次或整批被拒不应让看板刷新。
 	if h.publish != nil && applied > 0 {
 		h.publish("data.applied", map[string]any{
-			"edge_id": authoritativeEdgeID.String(),
-			"applied": applied,
+			"edge_id":  authoritativeEdgeID.String(),
+			"applied":  applied,
 			"rejected": rejected,
-			"tables":  appliedByTable,
+			"tables":   appliedByTable,
 		})
 	}
 
@@ -305,13 +305,14 @@ func (h *UploadHandler) upsertLot(ctx context.Context, entry *models.UploadEntry
 			SetNillableStartTime(getTimePtr(data, "start_time")).
 			SetNillableEndTime(getTimePtr(data, "end_time"))
 
-		// 可选字段三件套（plc_lot_number/order_code/product_spec）在 Create 侧
-		// 用 Nillable 版本 —— 与 updateLotRow 中的非 Nillable 版本是同一组字段，
-		// 改名/增删需同步另一处（两个 builder 类型不同，无法共用设置函数）。
+		// 可选字段（plc_lot_number/order_code/product_spec/source_lot_number）
+		// 在 Create 侧用 Nillable 版本 —— 与 updateLotRow 中的非 Nillable 版本
+		// 是同一组字段，改名/增删需同步另一处（两个 builder 类型不同，无法共用设置函数）。
 		builder.
 			SetNillablePlcLotNumber(getStringPtr(data, "plc_lot_number")).
 			SetNillableOrderCode(getStringPtr(data, "order_code")).
-			SetNillableProductSpec(getStringPtr(data, "product_spec"))
+			SetNillableProductSpec(getStringPtr(data, "product_spec")).
+			SetNillableSourceLotNumber(getStringPtr(data, "source_lot_number"))
 
 		// 权威设备身份：uuid.Nil 表示上游未推导出身份，此时不写外键
 		// （保留原有语义）。HandleUpload 已拒绝无法解析与全零的 EdgeID，
@@ -922,11 +923,12 @@ func (h *UploadHandler) updateLotRow(ctx context.Context, row *ent.Lot, data map
 		SetStatus(lot.Status(getString(data, "status"))).
 		SetNillableStartTime(getTimePtr(data, "start_time")).
 		SetNillableEndTime(getTimePtr(data, "end_time")).
-		// 可选字段三件套，Update 侧用非 Nillable 版本（空串即清空），
+		// 可选字段，Update 侧用非 Nillable 版本（空串即清空），
 		// 与 upsertLot 中的 Nillable 版本是同一组字段，改名/增删需同步另一处。
 		SetPlcLotNumber(getString(data, "plc_lot_number")).
 		SetOrderCode(getString(data, "order_code")).
-		SetProductSpec(getString(data, "product_spec"))
+		SetProductSpec(getString(data, "product_spec")).
+		SetSourceLotNumber(getString(data, "source_lot_number"))
 
 	// 仅在既有行没有来源设备时补写；已有来源则保留（见函数注释）。
 	if row.EdgeID == uuid.Nil && edgeID != uuid.Nil {

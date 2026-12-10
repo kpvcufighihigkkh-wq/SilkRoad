@@ -684,6 +684,7 @@ var (
 		{Name: "lot_number", Type: field.TypeString, Unique: true, Size: 50},
 		{Name: "plc_lot_number", Type: field.TypeString, Nullable: true, Size: 50},
 		{Name: "order_code", Type: field.TypeString, Nullable: true, Size: 50},
+		{Name: "source_lot_number", Type: field.TypeString, Nullable: true, Size: 50},
 		{Name: "product_type", Type: field.TypeEnum, Enums: []string{"FDY", "POY", "DTY"}},
 		{Name: "product_spec", Type: field.TypeString, Nullable: true, Size: 100},
 		{Name: "planned_quantity", Type: field.TypeInt},
@@ -707,7 +708,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "lots_edges_lots",
-				Columns:    []*schema.Column{LotsColumns[17]},
+				Columns:    []*schema.Column{LotsColumns[18]},
 				RefColumns: []*schema.Column{EdgesColumns[0]},
 				OnDelete:   schema.SetNull,
 			},
@@ -716,32 +717,32 @@ var (
 			{
 				Name:    "lot_edge_id",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[17]},
+				Columns: []*schema.Column{LotsColumns[18]},
 			},
 			{
 				Name:    "lot_product_type",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[4]},
+				Columns: []*schema.Column{LotsColumns[5]},
 			},
 			{
 				Name:    "lot_status",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[8]},
+				Columns: []*schema.Column{LotsColumns[9]},
 			},
 			{
 				Name:    "lot_sync_status",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[12]},
+				Columns: []*schema.Column{LotsColumns[13]},
 			},
 			{
 				Name:    "lot_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[15]},
+				Columns: []*schema.Column{LotsColumns[16]},
 			},
 			{
 				Name:    "lot_edge_id_status",
 				Unique:  false,
-				Columns: []*schema.Column{LotsColumns[17], LotsColumns[8]},
+				Columns: []*schema.Column{LotsColumns[18], LotsColumns[9]},
 			},
 		},
 	}

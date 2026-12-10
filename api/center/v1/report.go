@@ -167,6 +167,27 @@ func (h *ReportHandler) SPC(c *gin.Context) {
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
+// POYToDTY godoc
+// @Summary POY → DTY 追溯
+// @Tags reports
+// @Produce json
+// @Param poy_lot_number query string true "POY 批次编号"
+// @Success 200 {object} api.Response{data=service.POYToDTYResponse}
+// @Failure 400 {object} api.ErrorResponse
+// @Router /v1/reports/poy-to-dty [get]
+func (h *ReportHandler) POYToDTY(c *gin.Context) {
+	resp, err := h.reportService.POYToDTY(c.Request.Context(), c.Query("poy_lot_number"))
+	if err != nil {
+		if svcErr, ok := err.(*service.ServiceError); ok {
+			c.JSON(http.StatusBadRequest, api.Error(svcErr.Code, svcErr.Message))
+			return
+		}
+		c.JSON(http.StatusInternalServerError, api.Error(api.CodeServerError, err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, api.Success(resp))
+}
+
 const (
 	// reportDefaultWindow 是缺省统计窗口：spec §5.2「缺省为最近 7 天」。
 	reportDefaultWindow = 7 * 24 * time.Hour

@@ -24,6 +24,8 @@ const (
 	FieldPlcLotNumber = "plc_lot_number"
 	// FieldOrderCode holds the string denoting the order_code field in the database.
 	FieldOrderCode = "order_code"
+	// FieldSourceLotNumber holds the string denoting the source_lot_number field in the database.
+	FieldSourceLotNumber = "source_lot_number"
 	// FieldProductType holds the string denoting the product_type field in the database.
 	FieldProductType = "product_type"
 	// FieldProductSpec holds the string denoting the product_spec field in the database.
@@ -106,6 +108,7 @@ var Columns = []string{
 	FieldEdgeID,
 	FieldPlcLotNumber,
 	FieldOrderCode,
+	FieldSourceLotNumber,
 	FieldProductType,
 	FieldProductSpec,
 	FieldPlannedQuantity,
@@ -138,6 +141,8 @@ var (
 	PlcLotNumberValidator func(string) error
 	// OrderCodeValidator is a validator for the "order_code" field. It is called by the builders before save.
 	OrderCodeValidator func(string) error
+	// SourceLotNumberValidator is a validator for the "source_lot_number" field. It is called by the builders before save.
+	SourceLotNumberValidator func(string) error
 	// ProductSpecValidator is a validator for the "product_spec" field. It is called by the builders before save.
 	ProductSpecValidator func(string) error
 	// PlannedQuantityValidator is a validator for the "planned_quantity" field. It is called by the builders before save.
@@ -267,6 +272,11 @@ func ByPlcLotNumber(opts ...sql.OrderTermOption) OrderOption {
 // ByOrderCode orders the results by the order_code field.
 func ByOrderCode(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldOrderCode, opts...).ToFunc()
+}
+
+// BySourceLotNumber orders the results by the source_lot_number field.
+func BySourceLotNumber(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSourceLotNumber, opts...).ToFunc()
 }
 
 // ByProductType orders the results by the product_type field.

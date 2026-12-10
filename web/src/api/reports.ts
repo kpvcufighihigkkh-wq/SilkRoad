@@ -222,3 +222,30 @@ export async function fetchSPC(query: ReportQuery & { lot_id?: string }): Promis
   const { data } = await http.get<ApiResponse<SPC>>('/v1/reports/spc', { params })
   return data.data
 }
+
+/** 追溯链上一个批次的摘要（CTR-015）。 */
+export interface LotTraceSummary {
+  lot_number: string
+  product_type: string
+  status: string
+  planned_quantity: number
+  actual_quantity: number
+  bobbin_count: number
+  grade_counts: GradeCount[]
+  start_time?: string
+  end_time?: string
+}
+
+export interface POYToDTYTrace {
+  poy: LotTraceSummary
+  dty: LotTraceSummary[]
+  total_dty_lots: number
+  total_dty_bobbins: number
+}
+
+export async function fetchPOYToDTY(poyLotNumber: string): Promise<POYToDTYTrace> {
+  const { data } = await http.get<ApiResponse<POYToDTYTrace>>('/v1/reports/poy-to-dty', {
+    params: { poy_lot_number: poyLotNumber },
+  })
+  return data.data
+}
