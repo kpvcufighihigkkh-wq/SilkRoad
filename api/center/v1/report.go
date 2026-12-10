@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/yourusername/igh-silkroad/api"
 	"github.com/yourusername/igh-silkroad/internal/service"
 )
@@ -125,7 +126,47 @@ func (h *ReportHandler) ProductionOverview(c *gin.Context) {
 	c.JSON(http.StatusOK, api.Success(resp))
 }
 
-// 报表端点的区间与数量约束。
+// SPC godoc
+// @Summary 质量趋势（SPC 控制图）
+// @Tags reports
+// @Produce json
+// @Param start query string false "区间起点（RFC3339）"
+// @Param end query string false "区间终点（RFC3339）"
+// @Param lot_id query string false "按批次过滤（UUID）"
+// @Success 200 {object} api.Response{data=service.SPCResponse}
+// @Failure 400 {object} api.ErrorResponse
+// @Router /v1/reports/spc [get]
+func (h *ReportHandler) SPC(c *gin.Context) {
+	start, end, err := parseTimeRange(c.Query("start"), c.Query("end"), time.Now())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, api.Error(api.CodeInvalidParams, err.Error()))
+		return
+	}
+
+	var lotID *uuid.UUID
+	if raw := c.Query("lot_id"); raw != "" {
+		parsed, err := uuid.Parse(raw)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, api.Error(api.CodeInvalidParams, "lot_id 必须是合法 UUID"))
+			return
+		}
+		lotID = &parsed
+	}
+
+	resp, err := h.reportService.SPC(c.Request.Context(), start, end, lotID)
+	if err != nil {
+		// 样本超过上限是可行动的参数问题（缩小范围/按批次过滤），按 400 返回。
+		if svcErr, ok := err.(*service.ServiceError); ok {
+			c.JSON(http.StatusBadRequest, api.Error(svcErr.Code, svcErr.Message))
+			return
+		}
+		c.JSON(http.StatusInternalServerError, api.Error(api.CodeServerError, err.Error()))
+		return
+	}
+
+	c.JSON(http.StatusOK, api.Success(resp))
+}
+
 const (
 	// reportDefaultWindow 是缺省统计窗口：spec §5.2「缺省为最近 7 天」。
 	reportDefaultWindow = 7 * 24 * time.Hour

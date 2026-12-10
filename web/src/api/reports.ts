@@ -108,6 +108,38 @@ export interface ReportQuery {
   end?: string
 }
 
+/** SPC 控制图上的一个样本点（CTR-012）。 */
+export interface SPCPoint {
+  inspected_at: string
+  value: number
+  grade: string
+  lot_number: string
+  product_type: string
+  bobbin_number: string
+  spinning_position: number
+  /** above_ucl / below_lcl / 空串（受控）。 */
+  violation: string
+}
+
+/**
+ * 质量趋势（SPC）响应。
+ *
+ * 统计量基于区间内全部已评分样本；points 只保留最近 500 个点，
+ * truncated 为 true 时表示图表被裁剪，统计口径不受影响。
+ */
+export interface SPC {
+  range: ReportRange
+  metric: string
+  sample_size: number
+  mean: number
+  stddev: number
+  ucl: number
+  lcl: number
+  out_of_control: number
+  truncated: boolean
+  points: SPCPoint[]
+}
+
 // 看板一「生产概览」。
 //
 // 区间过滤在后端用 COALESCE(start_time, created_at)：
@@ -181,5 +213,12 @@ export async function fetchProductionOverview(query: ReportQuery): Promise<Produ
     '/v1/reports/production-overview',
     { params: toParams(query) },
   )
+  return data.data
+}
+
+export async function fetchSPC(query: ReportQuery & { lot_id?: string }): Promise<SPC> {
+  const params = toParams(query)
+  if (query.lot_id) params.lot_id = query.lot_id
+  const { data } = await http.get<ApiResponse<SPC>>('/v1/reports/spc', { params })
   return data.data
 }

@@ -490,6 +490,8 @@ func (s *CenterServer) registerRoutes() {
 			reports.GET("/quality-distribution", reportHandler.QualityDistribution)
 			reports.GET("/machine-operator", reportHandler.MachineOperator)
 			reports.GET("/production-overview", reportHandler.ProductionOverview)
+			// 质量趋势（SPC，CTR-012）。
+			reports.GET("/spc", reportHandler.SPC)
 		}
 
 		// 告警历史（CTR-062，全部已登录角色，只读）。

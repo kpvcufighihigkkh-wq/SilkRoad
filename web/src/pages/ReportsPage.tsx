@@ -21,6 +21,7 @@ import {
   fetchMachineOperator,
   fetchProductionOverview,
   fetchQualityDistribution,
+  fetchSPC,
   type DefectCount,
   type DimensionStat,
   type EdgeLotStat,
@@ -32,6 +33,8 @@ import {
   type ProductTypeStat,
   type ProductionOverview,
   type QualityDistribution,
+  type SPC,
+  type SPCPoint,
   type SpinningLineStat,
 } from '@/api/reports'
 import { useRealtime } from '@/api/realtime'
@@ -240,6 +243,76 @@ const inspectorColumns: ColumnsType<InspectorStat> = [
   },
 ]
 
+/**
+ * 轻量 SVG 控制图（CTR-012）。
+ *
+ * 不引入图表库：本页只需要折线 + 三条参考线，一个 viewBox 就够，
+ * 避免为一个报表端点增加几百 KB 的前端依赖。越限点画红并放大。
+ */
+function SPCChart({ points, mean, ucl, lcl }: { points: SPCPoint[]; mean: number; ucl: number; lcl: number }) {
+  const width = 760
+  const height = 220
+  const pad = 40
+  if (points.length === 0) return null
+
+  const values = points.map((p) => p.value)
+  const min = Math.min(...values, lcl)
+  const max = Math.max(...values, ucl)
+  const span = max - min || 1
+  const x = (i: number) =>
+    points.length === 1
+      ? width / 2
+      : pad + (i * (width - pad * 2)) / (points.length - 1)
+  const y = (v: number) => pad + ((max - v) / span) * (height - pad * 2)
+  const line = points.map((p, i) => `${x(i)},${y(p.value)}`).join(' ')
+
+  const refs = [
+    { v: ucl, label: 'UCL', color: '#cf1322' },
+    { v: mean, label: '均值', color: '#1677ff' },
+    { v: lcl, label: 'LCL', color: '#cf1322' },
+  ]
+
+  return (
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ width: '100%', height: 'auto' }}
+      role="img"
+      aria-label="SPC 控制图"
+    >
+      {refs.map((ref) => (
+        <g key={ref.label}>
+          <line
+            x1={pad}
+            x2={width - pad}
+            y1={y(ref.v)}
+            y2={y(ref.v)}
+            stroke={ref.color}
+            strokeWidth={1}
+            strokeDasharray="4 4"
+          />
+          <text x={pad - 6} y={y(ref.v)} textAnchor="end" fontSize={11} fill={ref.color}>
+            {ref.label}
+          </text>
+        </g>
+      ))}
+      <polyline points={line} fill="none" stroke="#595959" strokeWidth={1.5} />
+      {points.map((p, i) => (
+        <circle
+          key={`${p.inspected_at}-${i}`}
+          cx={x(i)}
+          cy={y(p.value)}
+          r={p.violation ? 4 : 2.5}
+          fill={p.violation ? '#cf1322' : '#595959'}
+        >
+          <title>
+            {`${dayjs(p.inspected_at).format('MM-DD HH:mm')} ${p.lot_number || '-'} #${p.bobbin_number || '-'}：${p.value}${p.violation ? '（越限）' : ''}`}
+          </title>
+        </circle>
+      ))}
+    </svg>
+  )
+}
+
 export default function ReportsPage() {
   // 区间状态用 Dayjs 保存，提交时再转 RFC3339。
   const [range, setRange] = useState<[Dayjs, Dayjs]>(() => [
@@ -249,21 +322,24 @@ export default function ReportsPage() {
   const [quality, setQuality] = useState<QualityDistribution | null>(null)
   const [machine, setMachine] = useState<MachineOperator | null>(null)
   const [production, setProduction] = useState<ProductionOverview | null>(null)
+  const [spc, setSpc] = useState<SPC | null>(null)
   const [loading, setLoading] = useState(false)
 
   const load = useCallback(async (r: [Dayjs, Dayjs]) => {
     setLoading(true)
     try {
-      // 三个看板可以并行拉取：它们互不依赖。
+      // 四个看板可以并行拉取：它们互不依赖。
       const query = { start: r[0].toISOString(), end: r[1].toISOString() }
-      const [p, q, m] = await Promise.all([
+      const [p, q, m, s] = await Promise.all([
         fetchProductionOverview(query),
         fetchQualityDistribution(query),
         fetchMachineOperator(query),
+        fetchSPC(query),
       ])
       setProduction(p)
       setQuality(q)
       setMachine(m)
+      setSpc(s)
     } catch (err) {
       message.error(err instanceof Error ? err.message : '加载报表失败')
     } finally {
@@ -420,6 +496,50 @@ export default function ReportsPage() {
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
             description="区间内无批次。批次由 Edge 投产时创建，若长期为空请检查 Edge 是否已上报。"
+          />
+        )}
+      </Card>
+
+      <Card title="质量趋势（SPC 控制图）" size="small" loading={loading}>
+        {spc && spc.sample_size > 0 ? (
+          <>
+            <Row gutter={16}>
+              <Col xs={12} md={4}>
+                <Statistic title="样本数" value={spc.sample_size} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Statistic title="均值" value={spc.mean} precision={3} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Statistic title="标准差" value={spc.stddev} precision={3} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Statistic title="UCL" value={spc.ucl} precision={3} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Statistic title="LCL" value={spc.lcl} precision={3} />
+              </Col>
+              <Col xs={12} md={4}>
+                <Statistic
+                  title="越限点"
+                  value={spc.out_of_control}
+                  valueStyle={{ color: spc.out_of_control > 0 ? '#cf1322' : '#3f8600' }}
+                />
+              </Col>
+            </Row>
+            <div style={{ marginTop: 12 }}>
+              <SPCChart points={spc.points} mean={spc.mean} ucl={spc.ucl} lcl={spc.lcl} />
+            </div>
+            {spc.truncated ? (
+              <Typography.Text type="secondary">
+                图表仅显示最近 {spc.points.length} 个点；统计量基于区间内全部样本。
+              </Typography.Text>
+            ) : null}
+          </>
+        ) : (
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description="区间内无已评分质检记录（综合得分 final_score）"
           />
         )}
       </Card>
